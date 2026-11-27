@@ -94,9 +94,12 @@ THUMB_CACHE_DIR = Path(BASE_DIR).parent / "data" / "thumb_cache"
 app = FastAPI(title="Church Photo Finder")
 
 # SESSION_SECRET must be set to a real random value in production (see README).
+_is_production = os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID")
 app.add_middleware(
     SessionMiddleware,
     secret_key=os.environ.get("SESSION_SECRET", "dev-only-insecure-secret"),
+    https_only=bool(_is_production),
+    same_site="lax",
 )
 
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")

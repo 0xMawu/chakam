@@ -253,7 +253,7 @@ def add_folder(drive_folder_id: str, drive_folder_url: str, label: str, admin_ac
     with get_connection() as conn:
         cur = conn.execute(
             "INSERT INTO folders (drive_folder_id, drive_folder_url, label, admin_account_id) "
-            "VALUES (?, ?, ?)",
+            "VALUES (?, ?, ?, ?)",
             (drive_folder_id, drive_folder_url, label, admin_account_id),
         )
         conn.commit()
