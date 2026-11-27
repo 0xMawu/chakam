@@ -81,7 +81,7 @@ logger = logging.getLogger(__name__)
 # admin has confirmed/corrected real clusters in the People view (so
 # same-person pairs actually exist), then scripts/tune_threshold.py, and
 # update this value from that output.
-MATCH_THRESHOLD = float(os.environ.get("MATCH_THRESHOLD", "1.2"))
+MATCH_THRESHOLD = float(os.environ.get("MATCH_THRESHOLD", "1.0"))
 
 # Cap on how many photos a single selfie match returns, per
 # PHASE7_SCALE_ARCHITECTURE.md §7.1 step 4 ("cap the result count for UI
