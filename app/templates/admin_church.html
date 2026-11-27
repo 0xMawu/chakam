@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Approved Folders — CHAKAM</title>
+      <link rel="icon" type="image/png" href="../static/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="/find" class="brand" aria-label="chakam home"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true"></a>
+      <nav class="site-nav" aria-label="Main">
+      <a href="/admin/church" class="is-active" aria-current="page">Church photos</a>
+      <a href="/admin/events">Event photos</a>
+      <a href="/admin/audit">Audit log</a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      <form class="logout-form" method="post" action="/admin/logout"><button type="submit" class="nav-btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Log out</button></form>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page page-wide">
+    <div class="page-head">
+      <span class="eyebrow">Church photos</span>
+      <h1>Approved Folders</h1>
+    </div>
+
+    <div class="panel">
+      <h2>Add this week's folder</h2>
+      <p class="hint">
+        Paste the Google Drive link for the approved after-service photo set.
+        Only photos an admin has explicitly cleared for sharing should go here —
+        internal service-only photos should never be pasted in.
+      </p>
+
+      {% if error %}
+        <div class="notice error">{{ error }}</div>
+      {% endif %}
+      {% if success %}
+        <div class="notice success">{{ success }}</div>
+      {% endif %}
+
+      <form method="post" action="/admin/folders">
+        <div class="field">
+          <label for="label">Week label</label>
+          <input type="text" id="label" name="label" placeholder="e.g. Week of Jan 12" required>
+        </div>
+        <div class="field">
+          <label for="drive_link">Google Drive folder link</label>
+          <input type="url" id="drive_link" name="drive_link"
+                 placeholder="https://drive.google.com/drive/folders/..." required>
+        </div>
+        <button type="submit" class="btn">Add folder</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>People clusters</h2>
+      <p class="hint">
+        Groups faces across all processed photos into per-person clusters,
+        which power selfie matching on the member-facing /find page.
+        Safe to re-run any time (e.g. after processing a new folder) — it
+        rebuilds all clusters from every face on file, so it always
+        reflects everything ingested so far.
+      </p>
+      <p class="hint"><strong>{{ cluster_count }}</strong> people cluster(s) currently on file.</p>
+      <form method="post" action="/admin/cluster">
+        <button type="submit" class="btn">Recluster all faces</button>
+      </form>
+      <p class="hint" style="margin-top: 14px; margin-bottom: 0;">
+        <a href="/admin/clusters">View clusters &amp; sample photos &rarr;</a>
+      </p>
+    </div>
+
+    <div class="panel">
+      <h2>Operations</h2>
+      <p class="hint">
+        Accountability and safety-net tools: the audit trail records who
+        did what (folder adds/processing/deletes, reclusters, and manual
+        cluster corrections); the backup download is a consistent,
+        point-in-time snapshot of the database, safe to take even while
+        ingestion is running.
+      </p>
+      <p class="inline-links">
+        <a href="/admin/audit">View audit log &rarr;</a>
+        <a href="/admin/backup">Download database backup &rarr;</a>
+      </p>
+    </div>
+
+    <div class="panel">
+      <h2>Ledger</h2>
+      <p class="hint">
+        Every folder approved so far.
+      </p>
+
+      {% if folders %}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Week</th>
+            <th>Folder ID</th>
+            <th>Added</th>
+            <th>Status</th>
+            <th>Photos / Faces</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in folders %}
+          <tr data-folder-row="{{ f.id }}" data-folder-status="{{ f.status }}">
+            <td class="week-label">{{ f.label }}</td>
+            <td class="folder-id">{{ f.drive_folder_id }}</td>
+            <td>{{ f.date_added }}</td>
+            <td>
+              <span class="stamp {{ f.status }}" data-folder-stamp>{{ f.status }}</span>
+              <div class="progress-track" data-folder-progress-track
+                  style="{{ 'display:block' if f.status in ('processing', 'paused') else 'display:none' }}">
+                <div class="progress-fill" data-folder-progress-fill
+                     style="width: {{ ((f.processed_count / f.total_count * 100) if f.total_count else 0) | round(0, 'floor') }}%;"></div>
+              </div>
+              <span class="hint progress-count" data-folder-progress-count
+                    style="{{ '' if f.status in ('processing', 'paused') else 'display:none' }}">
+                {{ f.processed_count }} / {{ f.total_count }}
+              </span>
+            </td>
+            <td>{{ f.photo_count }} / {{ f.face_count }}</td>
+            <td>
+              <div class="row-actions">
+              {% if f.status in ("pending", "error", "cancelled") %}
+              <form method="post" action="/admin/folders/{{ f.id }}/process">
+                <button type="submit" class="btn btn-small">
+                  {{ "Retry" if f.status in ("error", "cancelled") else "Process" }}
+                </button>
+              </form>
+              {% elif f.status == "processing" %}
+              <button type="button" class="btn btn-small btn-secondary" data-action="pause" data-folder-id="{{ f.id }}">Pause</button>
+              <button type="button" class="btn btn-small btn-danger" data-action="stop" data-folder-id="{{ f.id }}">Stop</button>
+              {% elif f.status == "paused" %}
+              <button type="button" class="btn btn-small" data-action="resume" data-folder-id="{{ f.id }}">Resume</button>
+              <button type="button" class="btn btn-small btn-danger" data-action="stop" data-folder-id="{{ f.id }}">Stop</button>
+              {% endif %}
+              {% if f.status not in ("processing", "paused") %}
+              <button type="button" class="btn btn-small btn-danger" data-action="delete" data-folder-id="{{ f.id }}" data-folder-label="{{ f.label }}">Delete</button>
+              {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+        <p class="empty-state">No folders added yet. Paste one above to get started.</p>
+      {% endif %}
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
+  </footer>
+  <script>
+    // Live progress: poll status for any folder currently processing/paused
+    // so the progress bar, stamp, and buttons update in place without the
+    // admin needing to refresh the page by hand.
+    async function postAction(folderId, action) {
+      const res = await fetch(`/admin/folders/${folderId}/${action}`, { method: "POST" });
+      if (res.ok) refreshRow(folderId);
+    }
+
+    async function refreshRow(folderId) {
+      const row = document.querySelector(`tr[data-folder-row="${folderId}"]`);
+      if (!row) return;
+      try {
+        const res = await fetch(`/admin/folders/${folderId}/status`);
+        if (!res.ok) return;
+        const data = await res.json();
+
+        row.dataset.folderStatus = data.status;
+        const stamp = row.querySelector("[data-folder-stamp]");
+        stamp.textContent = data.status;
+        stamp.className = `stamp ${data.status}`;
+
+        const track = row.querySelector("[data-folder-progress-track]");
+        const fill = row.querySelector("[data-folder-progress-fill]");
+        const count = row.querySelector("[data-folder-progress-count]");
+        const active = data.status === "processing" || data.status === "paused";
+        track.style.display = active ? "block" : "none";
+        count.style.display = active ? "" : "none";
+        if (data.total_count) {
+          fill.style.width = `${Math.floor((data.processed_count / data.total_count) * 100)}%`;
+        }
+        count.textContent = `${data.processed_count} / ${data.total_count}`;
+
+        if (!active && data.status !== "pending") {
+          // Run just finished (processed/error/cancelled) — reload once so
+          // the row's action buttons (Retry, Delete, etc.) come back right.
+          window.location.reload();
+        }
+      } catch (e) {
+        // A transient network hiccup shouldn't spam the console every poll.
+      }
+    }
+
+    document.querySelectorAll("tr[data-folder-row]").forEach((row) => {
+      const status = row.dataset.folderStatus;
+      if (status === "processing" || status === "paused") {
+        setInterval(() => refreshRow(row.dataset.folderRow), 2000);
+      }
+    });
+
+    document.querySelectorAll("[data-action]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const folderId = btn.dataset.folderId;
+        const action = btn.dataset.action;
+        if (action === "delete") {
+          if (!confirm(`Delete "${btn.dataset.folderLabel}" and all of its photos/faces? This can't be undone.`)) return;
+          const form = document.createElement("form");
+          form.method = "post";
+          form.action = `/admin/folders/${folderId}/delete`;
+          document.body.appendChild(form);
+          form.submit();
+          return;
+        }
+        postAction(folderId, action);
+      });
+    });
+  </script>
+  <script src="/static/theme.js"></script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ program.name }} — CHAKAM</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+  <style>
+    .upload-progress { display: none; margin-top: 18px; }
+    .upload-progress.visible { display: block; }
+    .progress-bar-wrap { height: 8px; border-radius: 99px; background: var(--border, rgba(255,255,255,.12)); overflow: hidden; margin-bottom: 10px; }
+    .progress-bar-fill { height: 100%; border-radius: 99px; background: var(--primary, #fc75b4); width: 0%; transition: width .25s ease; }
+    .progress-label { font-size: 13px; color: var(--muted-foreground); display: flex; justify-content: space-between; gap: 12px; }
+    .progress-label strong { color: var(--foreground); }
+    .processing-pulse { display: none; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--muted-foreground); }
+    .processing-pulse.visible { display: flex; }
+    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary, #fc75b4); animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.7)} }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="/" class="brand" aria-label="chakam home">
+        <img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28">
+        <img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true">
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/admin/church">Church photos</a>
+        <a href="/admin/events" class="is-active" aria-current="page">Event photos</a>
+        <a href="/admin/audit">Audit log</a>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode">
+          <svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <form class="logout-form" method="post" action="/admin/logout">
+          <button type="submit" class="nav-btn">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+            Log out
+          </button>
+        </form>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page page-form" style="max-width:48rem">
+
+    <a href="/admin/events" class="back-link">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+      Back to Event Photos
+    </a>
+
+    {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+    {% if success %}<div class="notice success">{{ success }}</div>{% endif %}
+
+    <div class="page-head">
+      <span class="eyebrow">Event Program</span>
+      <div class="title-row">
+        <h1>{{ program.name }}</h1>
+        <span class="badge {{ program.status }}">{{ program.status }}</span>
+      </div>
+    </div>
+
+    <!-- Overview -->
+    <div class="panel">
+      <h2>Overview</h2>
+      <div class="stat-row">
+        <div class="stat">
+          <span class="stat-value">{{ program.photo_count }}</span>
+          <span class="stat-label">Photos uploaded</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">{{ program.status | capitalize }}</span>
+          <span class="stat-label">Status</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value is-small">{{ program.created_at[:10] if program.created_at else '—' }}</span>
+          <span class="stat-label">Created</span>
+        </div>
+      </div>
+      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle">
+        {% if program.status == 'active' %}
+          <button type="submit" class="btn btn-danger">Set Inactive</button>
+        {% else %}
+          <button type="submit" class="btn btn-secondary">Set Active</button>
+        {% endif %}
+      </form>
+      <form method="post action=/admin/events/programs/{{ program.id }}/delete style=margin-top:10px onsubmit=return confirm('Delete this program? All photos and faces will be removed permanently.')>
+ <button type=submit class=btn btn-danger>Delete program</button>
+ </form>
+    <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
+            style="margin-top:10px"
+            onsubmit="return confirm('Delete this program? All photos and faces will be removed permanently.')">
+        <button type="submit" class="btn btn-danger">Delete program</button>
+    </form>
+</div>
+
+    <!-- Upload -->
+
+ </div>
+
+ <!-- Upload -->
+    <div class="panel">
+      <h2>Upload Photos</h2>
+      <p class="hint">Upload photos for attendees to match against. Face detection runs automatically on each photo.</p>
+
+      <form method="post" action="/admin/events/programs/{{ program.id }}/upload"
+            enctype="multipart/form-data" id="upload-form">
+
+        <div class="upload-area" id="upload-area" onclick="document.getElementById('photo-input').click()">
+          <div class="upload-icon">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+          </div>
+          <p>Click to select photos, or drag and drop here</p>
+          <small>JPEG, PNG or HEIC &middot; Max 10 MB per photo, up to 1,000 photos total</small>
+          <input type="file" id="photo-input" name="photos" multiple
+                 accept="image/jpeg,image/png,image/heic,image/heif"
+                 onchange="handleFileSelect(this.files)">
+        </div>
+
+        <div class="file-list" id="file-list"></div>
+
+        <div class="upload-actions">
+          <button type="button" class="btn" id="upload-btn" disabled onclick="startUpload()">Upload photos</button>
+          <span class="upload-limit-note" id="upload-note">No files selected</span>
+        </div>
+
+        <!-- Progress bar (file transfer phase) -->
+        <div class="upload-progress" id="upload-progress" aria-live="polite">
+          <div class="progress-bar-wrap">
+            <div class="progress-bar-fill" id="progress-fill"></div>
+          </div>
+          <div class="progress-label">
+            <span id="progress-status"><strong id="progress-pct">0%</strong> uploading&hellip;</span>
+            <span id="progress-eta"></span>
+          </div>
+        </div>
+
+        <!-- Processing pulse (face detection phase) -->
+        <div class="processing-pulse" id="processing-pulse">
+          <div class="pulse-dot"></div>
+          <span id="processing-label">Processing photos&hellip;</span>
+        </div>
+
+      </form>
+    </div>
+
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
+  </footer>
+
+  <script>
+    function formatBytes(b) {
+      if (b < 1024) return b + ' B';
+      if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
+      return (b/(1024*1024)).toFixed(1) + ' MB';
+    }
+    function formatSecs(s) {
+      return s < 60 ? s + 's' : Math.floor(s/60) + 'm ' + (s%60) + 's';
+    }
+
+    var _files = null;
+
+    function handleFileSelect(files) {
+      var list = document.getElementById('file-list');
+      var btn  = document.getElementById('upload-btn');
+      var note = document.getElementById('upload-note');
+      _files = files;
+      list.innerHTML = '';
+      if (!files || !files.length) {
+        list.classList.remove('visible'); btn.disabled = true; note.textContent = 'No files selected'; return;
+      }
+      list.classList.add('visible');
+      var valid = 0;
+      Array.from(files).forEach(function(f) {
+        var item = document.createElement('div');
+        item.className = 'file-list-item';
+        var over = f.size > 10*1024*1024;
+        item.innerHTML = '<span class="file-name"' + (over ? ' style="color:var(--error)"' : '') + '>'
+          + (over ? '&#9888; ' : '') + f.name + '</span>'
+          + '<span class="file-size">' + formatBytes(f.size) + '</span>';
+        list.appendChild(item);
+        if (!over) valid++;
+      });
+      btn.disabled = valid === 0;
+      note.textContent = files.length === 1 ? '1 file selected'
+        : files.length + ' files selected'
+          + (valid < files.length ? ' (' + (files.length - valid) + ' over limit, will be skipped)' : '');
+    }
+
+    function startUpload() {
+      var form  = document.getElementById('upload-form');
+      var btn   = document.getElementById('upload-btn');
+      var prog  = document.getElementById('upload-progress');
+      var fill  = document.getElementById('progress-fill');
+      var pct   = document.getElementById('progress-pct');
+      var eta   = document.getElementById('progress-eta');
+      var pulse = document.getElementById('processing-pulse');
+      var pLbl  = document.getElementById('processing-label');
+
+      btn.disabled = true;
+      prog.classList.add('visible');
+
+      var data  = new FormData(form);
+      var xhr   = new XMLHttpRequest();
+      var t0    = Date.now();
+      var total = _files ? Array.from(_files).filter(function(f){ return f.size <= 10*1024*1024; }).length : 1;
+
+      xhr.upload.addEventListener('progress', function(e) {
+        if (!e.lengthComputable) return;
+        var done = Math.round(e.loaded / e.total * 100);
+        fill.style.width = done + '%';
+        pct.textContent  = done + '%';
+        var elapsed = (Date.now() - t0) / 1000;
+        if (e.loaded > 0 && done < 100) {
+          var rem = Math.max(0, Math.round(elapsed / (e.loaded / e.total) - elapsed));
+          eta.textContent = rem > 0 ? formatSecs(rem) + ' left' : '';
+        }
+      });
+
+      xhr.upload.addEventListener('load', function() {
+        fill.style.width = '100%'; pct.textContent = '100%'; eta.textContent = '';
+        prog.classList.remove('visible');
+        pulse.classList.add('visible');
+        var rem = Math.max(5, Math.round(total * 1.5));
+        pLbl.textContent = 'Processing ' + total + ' photo' + (total === 1 ? '' : 's') + '... about ' + rem + 's remaining';
+        var tick = setInterval(function() {
+          rem = Math.max(0, rem - 1);
+          pLbl.textContent = 'Processing ' + total + ' photo' + (total === 1 ? '' : 's')
+            + (rem > 0 ? '... about ' + rem + 's remaining' : '... almost done');
+        }, 1000);
+        xhr._tick = tick;
+      });
+
+      xhr.addEventListener('load', function() {
+        if (xhr._tick) clearInterval(xhr._tick);
+        pulse.classList.remove('visible');
+        window.location.href = '/admin/events/programs/{{ program.id }}';
+      });
+
+      xhr.addEventListener('error', function() {
+        if (xhr._tick) clearInterval(xhr._tick);
+        pulse.classList.remove('visible');
+        prog.classList.remove('visible');
+        btn.disabled = false;
+        alert('Upload failed. Please check your connection and try again.');
+      });
+
+      xhr.open('POST', form.action);
+      xhr.setRequestHeader('x-requested-with', 'XMLHttpRequest');
+      xhr.send(data);
+    }
+
+    // Drag and drop
+    var area = document.getElementById('upload-area');
+    area.addEventListener('dragover', function(e) { e.preventDefault(); area.classList.add('drag-over'); });
+    area.addEventListener('dragleave', function() { area.classList.remove('drag-over'); });
+    area.addEventListener('drop', function(e) {
+      e.preventDefault();
+      area.classList.remove('drag-over');
+      var input = document.getElementById('photo-input');
+      input.files = e.dataTransfer.files;
+      handleFileSelect(e.dataTransfer.files);
+    });
+  </script>
+  <script src="/static/theme.js"></script>
+</body>
+</html>

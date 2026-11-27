@@ -1,32 +1,49 @@
 """
-Minimal shared-password auth for /admin, per Section 4 ("Basic shared
-password / simple auth for the admin panel only; no auth for the
-member-facing selfie flow"). Uses Starlette's signed session cookie —
-no separate user table needed for a single shared password.
+OAuth-based session guard for /admin/* routes.
+
+Replaces the old shared-password auth (ADMIN_PASSWORD / is_authed / log_in /
+log_out).  The signed Starlette session cookie now stores an integer
+admin_account_id that maps to a row in the admin_accounts table.
 """
-import os
 
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "changeme")
-SESSION_KEY = "admin_authed"
+SESSION_KEY = "admin_account_id"
 
 
-def is_authed(request: Request) -> bool:
-    return request.session.get(SESSION_KEY) is True
+def get_admin_id(request: Request) -> int | None:
+    """Return the admin_account_id from the signed session cookie.
+
+    Returns the integer id if present and valid, or None if the session is
+    absent, the key is missing, or the stored value cannot be converted to
+    an integer (e.g. a stale session carrying the old boolean value).
+    """
+    value = request.session.get(SESSION_KEY)
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def log_in(request: Request) -> None:
-    request.session[SESSION_KEY] = True
+def set_admin_session(request: Request, admin_id: int) -> None:
+    """Write the admin_account_id into the signed session cookie."""
+    request.session[SESSION_KEY] = admin_id
 
 
-def log_out(request: Request) -> None:
+def clear_admin_session(request: Request) -> None:
+    """Remove the admin session key (or clear the whole session)."""
     request.session.pop(SESSION_KEY, None)
 
 
-def require_admin(request: Request):
-    """Call at the top of a protected route; returns a redirect or None."""
-    if not is_authed(request):
-        return RedirectResponse(url="/admin/login", status_code=303)
+def require_admin(request: Request) -> RedirectResponse | None:
+    """Guard for every /admin/* route.
+
+    Returns a 302 RedirectResponse to /admin/login when no valid integer
+    session is present, or None to let the caller proceed.
+    """
+    if get_admin_id(request) is None:
+        return RedirectResponse(url="/admin/login", status_code=302)
     return None

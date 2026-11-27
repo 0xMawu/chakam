@@ -133,7 +133,8 @@ def put(key: str, data: bytes, local_dir: Path, content_type: str = "image/jpeg"
             logger.exception("S3 put failed for key=%s -- thumbnail will be rebuilt next request", key)
     else:
         try:
-            local_dir.mkdir(parents=True, exist_ok=True)
-            (local_dir / key).write_bytes(data)
+            path = local_dir / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         except OSError as e:
             logger.warning("Could not cache %s to local disk: %s", key, e)

@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS folders (
 CREATE TABLE IF NOT EXISTS photos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     drive_file_id TEXT NOT NULL UNIQUE,
-    folder_id INTEGER NOT NULL,
+    folder_id INTEGER,  -- NULL for program-upload photos (program_id IS NOT NULL)
     date_added TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (folder_id) REFERENCES folders(id)
 );
@@ -73,6 +73,32 @@ CREATE TABLE IF NOT EXISTS watcher_state (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Phase event-photo-flow-with-oauth: per-account Google identity and
+-- attributed audit log.
+CREATE TABLE IF NOT EXISTS admin_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    google_sub TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    last_track TEXT DEFAULT 'church',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Event programs: named collections of uploaded photos, each with an
+-- active/inactive status gate and a denormalised photo_count for fast
+-- listing without a JOIN.
+CREATE TABLE IF NOT EXISTS programs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    admin_account_id INTEGER REFERENCES admin_accounts(id),
+    status TEXT NOT NULL DEFAULT 'active',
+    photo_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_programs_status ON programs(status);
+CREATE INDEX IF NOT EXISTS idx_programs_created_at ON programs(created_at DESC);
 """
 
 
@@ -113,6 +139,83 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
             )
             """
         )
+
+    # event-photo-flow-with-oauth: add program_id and storage_key to
+    # photos, and admin_account_id to audit_log. SQLite doesn't support
+    # ADD COLUMN IF NOT EXISTS, so we catch OperationalError when the
+    # column already exists (idempotent).
+    photos_cols = {row["name"] for row in conn.execute("PRAGMA table_info(photos)").fetchall()}
+    if "program_id" not in photos_cols:
+        try:
+            conn.execute("ALTER TABLE photos ADD COLUMN program_id INTEGER REFERENCES programs(id)")
+        except sqlite3.OperationalError:
+            pass
+    if "storage_key" not in photos_cols:
+        try:
+            conn.execute("ALTER TABLE photos ADD COLUMN storage_key TEXT")
+        except sqlite3.OperationalError:
+            pass
+
+    # Make photos.folder_id nullable so program-upload photos (which have
+    # no Drive folder) can be inserted. SQLite has no ALTER COLUMN, so we
+    # do the standard rename-recreate-copy-drop migration — but only when
+    # the existing schema still has the NOT NULL constraint (detected by
+    # checking the 'notnull' field from PRAGMA table_info).
+    folder_id_info = next(
+        (r for r in conn.execute("PRAGMA table_info(photos)").fetchall() if r["name"] == "folder_id"),
+        None,
+    )
+    if folder_id_info is not None and folder_id_info["notnull"] == 1:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS photos_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                drive_file_id TEXT NOT NULL UNIQUE,
+                folder_id INTEGER,
+                date_added TEXT NOT NULL DEFAULT (datetime('now')),
+                program_id INTEGER REFERENCES programs(id),
+                storage_key TEXT,
+                FOREIGN KEY (folder_id) REFERENCES folders(id)
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO photos_new (id, drive_file_id, folder_id, date_added, program_id, storage_key)
+            SELECT id, drive_file_id, folder_id, date_added,
+                   CASE WHEN typeof(program_id) = 'integer' THEN program_id ELSE NULL END,
+                   CASE WHEN typeof(storage_key) = 'text' THEN storage_key ELSE NULL END
+            FROM photos
+            """
+        )
+        conn.execute("DROP TABLE photos")
+        conn.execute("ALTER TABLE photos_new RENAME TO photos")
+        conn.execute("PRAGMA foreign_keys = ON")
+
+    audit_cols = {row["name"] for row in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
+    if "admin_account_id" not in audit_cols:
+        try:
+            conn.execute(
+                "ALTER TABLE audit_log ADD COLUMN admin_account_id INTEGER "
+                "REFERENCES admin_accounts(id)"
+            )
+        except sqlite3.OperationalError:
+            pass
+
+    # Indexes for the new columns — SQLite supports CREATE INDEX IF NOT
+    # EXISTS, so these are safe to run on every startup.
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_photos_program_id ON photos(program_id)"
+    )
+
+    folder_cols = {row["name"] for row in conn.execute("PRAGMA table_info(folders)").fetchall()}
+    if "admin_account_id" not in folder_cols:
+        try:
+            conn.execute("ALTER TABLE folders ADD COLUMN admin_account_id INTEGER REFERENCES admin_accounts(id)")
+        except Exception:
+            pass
+
     conn.commit()
 
 
@@ -146,12 +249,12 @@ def set_watcher_state(key: str, value: str) -> None:
         )
         conn.commit()
 
-def add_folder(drive_folder_id: str, drive_folder_url: str, label: str) -> int:
+def add_folder(drive_folder_id: str, drive_folder_url: str, label: str, admin_account_id=None) -> int:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO folders (drive_folder_id, drive_folder_url, label) "
+            "INSERT INTO folders (drive_folder_id, drive_folder_url, label, admin_account_id) "
             "VALUES (?, ?, ?)",
-            (drive_folder_id, drive_folder_url, label),
+            (drive_folder_id, drive_folder_url, label, admin_account_id),
         )
         conn.commit()
         return cur.lastrowid
@@ -165,20 +268,41 @@ def folder_exists(drive_folder_id: str) -> bool:
         return row is not None
 
 
-def list_folders() -> list[sqlite3.Row]:
+def folder_exists_for_admin(drive_folder_id: str, admin_account_id: int) -> bool:
     with get_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM folders WHERE drive_folder_id = ? AND admin_account_id = ?",
+            (drive_folder_id, admin_account_id),
+        ).fetchone()
+        return row is not None
+
+
+def delete_all_folders() -> None:
+    with get_connection() as conn:
+        conn.execute("DELETE FROM faces")
+        conn.execute("DELETE FROM photos")
+        conn.execute("DELETE FROM folders")
+        conn.execute("DELETE FROM clusters")
+        conn.execute("DELETE FROM audit_log")
+        conn.commit()
+
+
+def list_folders(admin_account_id=None) -> list[sqlite3.Row]:
+    with get_connection() as conn:
+        if admin_account_id is not None:
+            return conn.execute(
+                """SELECT f.*, COUNT(DISTINCT p.id) AS photo_count, COUNT(fc.id) AS face_count
+                FROM folders f LEFT JOIN photos p ON p.folder_id = f.id
+                LEFT JOIN faces fc ON fc.photo_id = p.id
+                WHERE f.admin_account_id = ?
+                GROUP BY f.id ORDER BY f.date_added DESC""",
+                (admin_account_id,),
+            ).fetchall()
         return conn.execute(
-            """
-            SELECT
-                f.*,
-                COUNT(DISTINCT p.id) AS photo_count,
-                COUNT(fc.id) AS face_count
-            FROM folders f
-            LEFT JOIN photos p ON p.folder_id = f.id
+            """SELECT f.*, COUNT(DISTINCT p.id) AS photo_count, COUNT(fc.id) AS face_count
+            FROM folders f LEFT JOIN photos p ON p.folder_id = f.id
             LEFT JOIN faces fc ON fc.photo_id = p.id
-            GROUP BY f.id
-            ORDER BY f.date_added DESC
-            """
+            GROUP BY f.id ORDER BY f.date_added DESC"""
         ).fetchall()
 
 
@@ -375,6 +499,26 @@ def list_audit_log(limit: int = 200) -> list[sqlite3.Row]:
         ).fetchall()
 
 
+def list_audit_log_with_actors(limit: int = 500) -> list[dict]:
+    """Audit log entries enriched with the acting admin's email from
+    admin_accounts. Rows written before OAuth was added (or by the old
+    shared-password path) have admin_account_id IS NULL; the LEFT JOIN
+    leaves actor_email as NULL for those, and the template falls back to
+    the legacy actor text field."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT a.*, aa.email AS actor_email
+            FROM audit_log a
+            LEFT JOIN admin_accounts aa ON a.admin_account_id = aa.id
+            ORDER BY a.created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def assign_face_cluster(face_id: int, cluster_id: int | None) -> None:
     with get_connection() as conn:
         conn.execute(
@@ -430,7 +574,7 @@ def count_clusters() -> int:
 # Matching (Phase 5)
 # ---------------------------------------------------------------------------
 
-def all_faces_with_photo_info() -> list[sqlite3.Row]:
+def all_faces_with_photo_info(program_id: int | None = None) -> list[sqlite3.Row]:
     """Every face's embedding plus its originating photo/folder, for the
     Phase 7 §7 k-NN matching path. Matching now searches individual face
     embeddings directly rather than cluster centroids, so — unlike the
@@ -438,17 +582,35 @@ def all_faces_with_photo_info() -> list[sqlite3.Row]:
     list_unclustered_faces_with_embeddings) — this deliberately ignores
     cluster_id entirely and returns every face regardless of clustering
     state; a face that hasn't been (or was never) clustered can still be
-    matched."""
+    matched.
+
+    When program_id is supplied, only faces whose photo.program_id equals
+    that value are returned — used by find_matching_photos_scoped to keep
+    event-program matching isolated from the Drive-backed library and from
+    other programs."""
     with get_connection() as conn:
-        return conn.execute(
-            """
-            SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
-                   p.drive_file_id, f.label AS folder_label
-            FROM faces fc
-            JOIN photos p ON p.id = fc.photo_id
-            JOIN folders f ON f.id = p.folder_id
-            """
-        ).fetchall()
+        if program_id is None:
+            return conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
+                       p.drive_file_id, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN folders f ON f.id = p.folder_id
+                """
+            ).fetchall()
+        else:
+            return conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
+                       p.drive_file_id, p.storage_key, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                LEFT JOIN folders f ON f.id = p.folder_id
+                WHERE p.program_id = ?
+                """,
+                (program_id,),
+            ).fetchall()
 
 
 def list_clusters_with_centroid_and_count() -> list[sqlite3.Row]:
@@ -800,3 +962,174 @@ def get_face_with_photo(face_id: int) -> sqlite3.Row | None:
             """,
             (face_id,),
         ).fetchone()
+
+
+# ---------------------------------------------------------------------------
+# Programs (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def get_active_programs() -> list[dict]:
+    """All programs with status='active', newest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM programs WHERE status = 'active' ORDER BY created_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_all_programs() -> list[dict]:
+    """All programs regardless of status, newest first. Used by the admin
+    events dashboard so inactive programs remain visible and manageable."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM programs ORDER BY created_at DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_program(program_id: int) -> dict | None:
+    """Single program row or None."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM programs WHERE id = ?", (program_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def insert_program(name: str, admin_account_id: int | None = None) -> int:
+    """Insert a new program and return its id."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO programs (name, admin_account_id) VALUES (?, ?)",
+            (name, admin_account_id),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+def set_program_status(program_id: int, status: str) -> None:
+    """Update a program's status (e.g. 'active' ↔ 'inactive')."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE programs SET status = ? WHERE id = ?", (status, program_id)
+        )
+        conn.commit()
+
+
+def increment_photo_count(program_id: int) -> None:
+    """Increment a program's denormalised photo_count by 1."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE programs SET photo_count = photo_count + 1 WHERE id = ?",
+            (program_id,),
+        )
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Admin accounts (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def upsert_admin_account(google_sub: str, email: str, display_name: str) -> int:
+    """Insert or update an admin_accounts row keyed on google_sub.
+    On conflict, email and display_name are refreshed (they can change if
+    the Google account owner updates their profile). Returns the row id."""
+    with get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO admin_accounts (google_sub, email, display_name)
+            VALUES (?, ?, ?)
+            ON CONFLICT(google_sub) DO UPDATE SET
+                email = excluded.email,
+                display_name = excluded.display_name
+            """,
+            (google_sub, email, display_name),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id FROM admin_accounts WHERE google_sub = ?", (google_sub,)
+        ).fetchone()
+        return row["id"]
+
+
+def get_admin_account(admin_id: int) -> dict | None:
+    """Single admin_accounts row or None."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM admin_accounts WHERE id = ?", (admin_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def set_admin_last_track(admin_id: int, track: str) -> None:
+    """Persist the admin's last-selected track ('church' or 'events')."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE admin_accounts SET last_track = ? WHERE id = ?",
+            (track, admin_id),
+        )
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Program photos (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def insert_program_photo(
+    program_id: int,
+    storage_key: str,
+    file_id: str | None = None,
+) -> int:
+    """Insert a photo row for a program upload. drive_file_id is set to
+    storage_key when no explicit file_id is supplied (the column has a
+    UNIQUE NOT NULL constraint, so it must be non-null; storage_key is
+    unique by construction because it embeds a uuid).
+
+    Program photos don't belong to a Drive folder, so folder_id is set to
+    NULL. The _run_migrations function ensures that column is nullable for
+    databases created before this feature shipped."""
+    effective_file_id = file_id if file_id is not None else storage_key
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO photos (drive_file_id, folder_id, program_id, storage_key)
+            VALUES (?, NULL, ?, ?)
+            """,
+            (effective_file_id, program_id, storage_key),
+        )
+        conn.commit()
+        return cur.lastrowid
+
+
+# ---------------------------------------------------------------------------
+# Audit log v2 (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def insert_audit_log_v2(
+    action: str,
+    detail: str = "",
+    actor: str | None = None,
+    admin_account_id: int | None = None,
+) -> None:
+    """Insert an audit log entry that may carry an admin_account_id FK.
+    actor defaults to the admin's email when admin_account_id is provided
+    and actor is not explicitly supplied; falls back to 'admin' otherwise.
+    Best-effort: a logging failure must never block the action it describes."""
+    effective_actor = actor
+    if effective_actor is None and admin_account_id is not None:
+        acct = get_admin_account(admin_account_id)
+        effective_actor = acct["email"] if acct else "admin"
+    if effective_actor is None:
+        effective_actor = "admin"
+    try:
+        with get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_log (actor, action, detail, admin_account_id)
+                VALUES (?, ?, ?)
+                """,
+                (effective_actor, action, detail, admin_account_id),
+            )
+            conn.commit()
+    except sqlite3.Error:
+        pass
