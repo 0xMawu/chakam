@@ -40,8 +40,8 @@
     {% if photo_tokens %}
       <div class="results-bar">
         <span>{{ photo_tokens | length }} photo{% if photo_tokens | length != 1 %}s{% endif %}</span>
-        {% if download_url %}
-          <a class="btn" href="{{ download_url }}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download all</a>
+        {% if photo_tokens %}
+          <button type="button" class="btn" onclick="downloadAll()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download all</button>
         {% endif %}
       </div>
 
@@ -101,7 +101,9 @@
     function showPhoto(i) {
       currentIndex = i;
       document.getElementById('lightboxImg').src = photoSrcs[i];
-      document.getElementById('lightboxDownload').href = photoSrcs[i] + '?download=1';
+      // Full-res download link for the currently shown photo.
+      var tok = photoSrcs[i].replace(/^\/find\/photo\//, '');
+      document.getElementById('lightboxDownload').href = '/find/photo/' + tok + '?download=1';
     }
     function openLightbox(i) {
       showPhoto(i);
@@ -124,22 +126,18 @@
     });
 
     function downloadAll() {
-  var tokens = [];
-  document.querySelectorAll('.photo-item img').forEach(function(img) {
-    tokens.push(img.src);
-  });
-  if (!tokens.length) return;
   var i = 0;
   function next() {
-    if (i >= tokens.length) return;
+    if (i >= photoSrcs.length) return;
+    var tok = photoSrcs[i].replace(/^\/find\/photo\//, '');
     var a = document.createElement('a');
-    a.href = tokens[i] + '?download=1';
+    a.href = '/find/photo/' + tok + '?download=1';
     a.download = 'photo_' + (i + 1) + '.jpg';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     i++;
-    setTimeout(next, 500);
+    setTimeout(next, 600);
   }
   next();
 }

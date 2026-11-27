@@ -937,13 +937,16 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
 def find_photo(token: str, download: int = 0):
     """
     Phase 6: the public, token-gated counterpart to /admin/photo/{id}.
-    Serves a downscaled thumbnail for the member-facing gallery, but only
-    for a token /find/capture actually minted for a photo that specific
-    selfie matched — a raw, guessable Drive file id is never exposed to
-    the browser (see app/tokens.py for why). An invalid or expired token
-    (tokens live 15 minutes — plenty for one /find visit) gets a plain
-    404, same as a nonexistent photo, so this endpoint can't be used to
-    distinguish "wrong token" from "right token, gone photo".
+    Serves a photo for the member-facing gallery, but only for a token
+    /find/capture actually minted for a photo that specific selfie matched
+    — a raw, guessable Drive file id is never exposed to the browser (see
+    app/tokens.py for why). An invalid or expired token (tokens live 15
+    minutes) gets a plain 404.
+
+    When download=0 (default): returns a 300px thumbnail for fast gallery
+    rendering.
+    When download=1: returns the full-resolution original so the saved file
+    is not a thumbnail.
     """
     photo_ref = tokens.verify_photo_token(token)
     if photo_ref is None:
@@ -952,12 +955,34 @@ def find_photo(token: str, download: int = 0):
     src = photo_ref.get("src", "drive")
     file_id = photo_ref["file_id"]
 
+    if download:
+        # Full-resolution download — bypass the thumbnail cache entirely.
+        try:
+            if src == "program":
+                image_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
+                if image_bytes is None:
+                    return Response(status_code=404)
+            else:
+                from app.drive_client import download_image_bytes
+                image_bytes = download_image_bytes(file_id)
+        except Exception as e:
+            logger.warning("find_photo: failed to fetch full-res photo %s: %s", file_id, e)
+            return Response(status_code=404)
+
+        return Response(
+            content=image_bytes,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "private, no-store",
+                "Content-Disposition": f'attachment; filename="photo_{token[:8]}.jpg"',
+            },
+        )
+
+    # Thumbnail path (download=0).
     if src == "program":
-        # Program photo — fetch from Object Storage directly (no Drive).
         thumb_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
         if thumb_bytes is None:
             return Response(status_code=404)
-        # Downscale to thumbnail size to match Drive-backed behaviour.
         try:
             from io import BytesIO
             from PIL import Image
@@ -976,11 +1001,7 @@ def find_photo(token: str, download: int = 0):
     return Response(
         content=thumb_bytes,
         media_type="image/jpeg",
-        # Short-lived, private cache only — unlike the admin thumbnail
-        # route, the URL itself expires, so nothing should cache this
-        # past that point, and no shared/CDN cache should store a
-        # member's matched-photo thumbnail at all.
-        headers={"Cache-Control": "private, max-age=60", **({"Content-Disposition": f"attachment; filename=\"photo_{token[:8]}.jpg\""} if download else {})},
+        headers={"Cache-Control": "private, max-age=60"},
     )
 
 
