@@ -81,7 +81,7 @@ logger = logging.getLogger(__name__)
 # admin has confirmed/corrected real clusters in the People view (so
 # same-person pairs actually exist), then scripts/tune_threshold.py, and
 # update this value from that output.
-MATCH_THRESHOLD = float(os.environ.get("MATCH_THRESHOLD", "0.9"))
+MATCH_THRESHOLD = float(os.environ.get("MATCH_THRESHOLD", "1.2"))
 
 # Cap on how many photos a single selfie match returns, per
 # PHASE7_SCALE_ARCHITECTURE.md §7.1 step 4 ("cap the result count for UI
@@ -94,6 +94,13 @@ MAX_MATCHED_PHOTOS = int(os.environ.get("MAX_MATCHED_PHOTOS", "200"))
 class MatchedPhoto:
     drive_file_id: str
     folder_label: str
+    distance: float
+
+
+@dataclass
+class MatchedProgramPhoto:
+    storage_key: str
+    program_id: int
     distance: float
 
 
@@ -161,6 +168,88 @@ def find_matching_photos(selfie_embedding: np.ndarray) -> list[MatchedPhoto]:
         MatchedPhoto(
             drive_file_id=item["drive_file_id"],
             folder_label=item["folder_label"],
+            distance=item["distance"],
+        )
+        for item in capped
+    ]
+
+
+def find_matching_photos_scoped(
+    selfie_embedding: np.ndarray, program_id: int
+) -> list[MatchedProgramPhoto]:
+    """
+    Compare one selfie embedding against every face belonging to *program_id*,
+    keep the faces within MATCH_THRESHOLD, group by photo (keeping each
+    photo's single best / closest face distance), and return only photos
+    whose storage_key is not None — photos without a storage_key were never
+    successfully stored and cannot be served to the attendee.
+
+    Mirrors find_matching_photos exactly (same L2 distance metric, same
+    threshold, same per-photo best-distance grouping, same closest-first
+    sort) but scoped to one event program rather than the full Drive-backed
+    library, per PHASE7_SCALE_ARCHITECTURE.md §7.1 and spec requirement 3.3.
+
+    Returns an empty list if the program has no faces yet, or none are
+    within threshold.
+    """
+    face_rows = database.all_faces_with_photo_info(program_id=program_id)
+    if not face_rows:
+        return []
+
+    embeddings = np.stack([blob_to_embedding(row["embedding"]) for row in face_rows])
+    distances = np.linalg.norm(embeddings - selfie_embedding, axis=1)
+
+    within_threshold = distances <= MATCH_THRESHOLD
+    if not np.any(within_threshold):
+        logger.info(
+            "Scoped match (program_id=%d): no face within threshold "
+            "(closest distance=%.3f, threshold=%.3f)",
+            program_id,
+            float(distances.min()),
+            MATCH_THRESHOLD,
+        )
+        return []
+
+    # Group by photo_id, keeping each photo's closest (best) face distance.
+    # Only include photos that have a valid storage_key — photos without one
+    # were never persisted to object storage and cannot be downloaded.
+    best_per_photo: dict[int, dict] = {}
+    for row, distance, is_match in zip(face_rows, distances, within_threshold):
+        if not is_match:
+            continue
+        storage_key = row["storage_key"]
+        if storage_key is None:
+            continue
+        photo_id = row["photo_id"]
+        existing = best_per_photo.get(photo_id)
+        dist_float = float(distance)
+        if existing is None or dist_float < existing["distance"]:
+            best_per_photo[photo_id] = {
+                "distance": dist_float,
+                "storage_key": storage_key,
+            }
+
+    if not best_per_photo:
+        return []
+
+    ranked = sorted(best_per_photo.values(), key=lambda item: item["distance"])
+    capped = ranked[:MAX_MATCHED_PHOTOS]
+
+    logger.info(
+        "Scoped match (program_id=%d): matched %d photo(s) out of %d candidate(s) "
+        "within threshold (closest distance=%.3f, threshold=%.3f)%s",
+        program_id,
+        len(capped),
+        len(ranked),
+        ranked[0]["distance"],
+        MATCH_THRESHOLD,
+        " [capped]" if len(ranked) > MAX_MATCHED_PHOTOS else "",
+    )
+
+    return [
+        MatchedProgramPhoto(
+            storage_key=item["storage_key"],
+            program_id=program_id,
             distance=item["distance"],
         )
         for item in capped

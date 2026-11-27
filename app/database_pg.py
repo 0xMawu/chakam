@@ -58,6 +58,15 @@ EMBEDDING_DIM = int(os.environ.get("EMBEDDING_DIM", "512"))
 SCHEMA = """
 CREATE EXTENSION IF NOT EXISTS vector;
 
+CREATE TABLE IF NOT EXISTS admin_accounts (
+    id SERIAL PRIMARY KEY,
+    google_sub TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    last_track TEXT DEFAULT 'church',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS folders (
     id SERIAL PRIMARY KEY,
     source TEXT NOT NULL DEFAULT 'drive',   -- 'drive' | 's3'
@@ -71,11 +80,25 @@ CREATE TABLE IF NOT EXISTS folders (
     UNIQUE (source, source_folder_id)
 );
 
+CREATE TABLE IF NOT EXISTS programs (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    admin_account_id INTEGER REFERENCES admin_accounts(id),
+    status TEXT NOT NULL DEFAULT 'active',
+    photo_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_programs_status ON programs(status);
+CREATE INDEX IF NOT EXISTS idx_programs_created_at ON programs(created_at DESC);
+
 CREATE TABLE IF NOT EXISTS photos (
     id BIGSERIAL PRIMARY KEY,
-    folder_id INT NOT NULL REFERENCES folders(id),
+    folder_id INT REFERENCES folders(id),   -- NULL for program-upload photos
     source_file_id TEXT NOT NULL,           -- Drive file id, or S3 key
     date_added TIMESTAMPTZ NOT NULL DEFAULT now(),
+    program_id INTEGER REFERENCES programs(id),
+    storage_key TEXT,
     UNIQUE (folder_id, source_file_id)
 );
 
@@ -105,12 +128,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     actor TEXT NOT NULL DEFAULT 'admin',
     action TEXT NOT NULL,
-    detail TEXT
+    detail TEXT,
+    admin_account_id INTEGER REFERENCES admin_accounts(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_photos_folder_id ON photos(folder_id);
 CREATE INDEX IF NOT EXISTS idx_faces_photo_id ON faces(photo_id);
 CREATE INDEX IF NOT EXISTS idx_faces_cluster_id ON faces(cluster_id);
+CREATE INDEX IF NOT EXISTS idx_photos_program_id ON photos(program_id);
 
 -- §6.3: below roughly 1M rows an exact scan is often fast enough and
 -- gives perfect recall. Deliberately NOT creating the HNSW index here by
@@ -162,7 +187,43 @@ def init_db() -> None:
         with conn.cursor() as cur:
             cur.execute(SCHEMA.format(dim=EMBEDDING_DIM))
         conn.commit()
+
+    # Idempotent ALTER TABLE migrations for existing databases created before
+    # the new columns were added to SCHEMA. Postgres supports
+    # ADD COLUMN IF NOT EXISTS, so these are safe to run on every startup.
+    _run_pg_migrations()
+
     logger.info("Postgres schema ready (embedding dim=%d)", EMBEDDING_DIM)
+
+
+def _run_pg_migrations() -> None:
+    """ADD COLUMN IF NOT EXISTS for columns added after the initial schema
+    was deployed. All statements are idempotent in Postgres."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            # Allow folder_id to be NULL for program-upload photos.
+            # This is a no-op on fresh DBs (already nullable from SCHEMA).
+            cur.execute(
+                "ALTER TABLE photos ALTER COLUMN folder_id DROP NOT NULL"
+            )
+            cur.execute(
+                "ALTER TABLE photos "
+                "ADD COLUMN IF NOT EXISTS program_id INTEGER REFERENCES programs(id)"
+            )
+            cur.execute(
+                "ALTER TABLE photos "
+                "ADD COLUMN IF NOT EXISTS storage_key TEXT"
+            )
+            cur.execute(
+                "ALTER TABLE audit_log "
+                "ADD COLUMN IF NOT EXISTS admin_account_id INTEGER REFERENCES admin_accounts(id)"
+            )
+            # Indexes for new columns (already in SCHEMA for fresh DBs,
+            # but needed here for pre-existing databases).
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_photos_program_id ON photos(program_id)"
+            )
+        conn.commit()
 
 
 def create_ann_indexes() -> None:
@@ -311,3 +372,244 @@ def find_matching_photos_pg(embedding: list[float], threshold: float, limit: int
             rows = cur.fetchall()
     ranked = sorted(rows, key=lambda r: r["distance"])
     return ranked[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Programs (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def get_active_programs() -> list[dict]:
+    """All programs with status='active', newest first."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM programs WHERE status = 'active' ORDER BY created_at DESC"
+            )
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_program(program_id: int) -> dict | None:
+    """Single program row or None."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM programs WHERE id = %s", (program_id,))
+            row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def insert_program(name: str, admin_account_id: int | None = None) -> int:
+    """Insert a new program and return its id."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO programs (name, admin_account_id) VALUES (%s, %s) RETURNING id",
+                (name, admin_account_id),
+            )
+            new_id = cur.fetchone()["id"]
+        conn.commit()
+        return new_id
+
+
+def set_program_status(program_id: int, status: str) -> None:
+    """Update a program's status (e.g. 'active' ↔ 'inactive')."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE programs SET status = %s WHERE id = %s", (status, program_id)
+            )
+        conn.commit()
+
+
+def increment_photo_count(program_id: int) -> None:
+    """Increment a program's denormalised photo_count by 1."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE programs SET photo_count = photo_count + 1 WHERE id = %s",
+                (program_id,),
+            )
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Admin accounts (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def upsert_admin_account(google_sub: str, email: str, display_name: str) -> int:
+    """Insert or update an admin_accounts row keyed on google_sub.
+    On conflict, email and display_name are refreshed. Returns the row id."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO admin_accounts (google_sub, email, display_name)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (google_sub) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    display_name = EXCLUDED.display_name
+                RETURNING id
+                """,
+                (google_sub, email, display_name),
+            )
+            new_id = cur.fetchone()["id"]
+        conn.commit()
+        return new_id
+
+
+def get_admin_account(admin_id: int) -> dict | None:
+    """Single admin_accounts row or None."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM admin_accounts WHERE id = %s", (admin_id,))
+            row = cur.fetchone()
+        return dict(row) if row else None
+
+
+def set_admin_last_track(admin_id: int, track: str) -> None:
+    """Persist the admin's last-selected track ('church' or 'events')."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE admin_accounts SET last_track = %s WHERE id = %s",
+                (track, admin_id),
+            )
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Program photos (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def insert_program_photo(
+    program_id: int,
+    storage_key: str,
+    file_id: str | None = None,
+) -> int:
+    """Insert a photo row for a program upload. source_file_id is set to
+    storage_key when no explicit file_id is supplied (the column is NOT
+    NULL; storage_key is unique by construction because it embeds a uuid).
+    folder_id is NULL for program photos — they don't belong to a Drive
+    folder."""
+    effective_file_id = file_id if file_id is not None else storage_key
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO photos (folder_id, source_file_id, program_id, storage_key)
+                VALUES (NULL, %s, %s, %s)
+                RETURNING id
+                """,
+                (effective_file_id, program_id, storage_key),
+            )
+            new_id = cur.fetchone()["id"]
+        conn.commit()
+        return new_id
+
+
+def all_faces_with_photo_info(program_id: int | None = None) -> list[dict]:
+    """Every face's embedding plus its originating photo/folder.
+
+    When program_id is None (default), returns all faces — the existing
+    behaviour used by the Drive-library matching path.
+
+    When program_id is supplied, returns only faces whose photo.program_id
+    equals that value — used by find_matching_photos_scoped to keep
+    event-program matching isolated from the Drive-backed library and from
+    other programs.
+    """
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            if program_id is None:
+                cur.execute(
+                    """
+                    SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
+                           p.source_file_id, f.label AS folder_label
+                    FROM faces fc
+                    JOIN photos p ON p.id = fc.photo_id
+                    JOIN folders f ON f.id = p.folder_id
+                    """
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
+                           p.source_file_id, p.storage_key, f.label AS folder_label
+                    FROM faces fc
+                    JOIN photos p ON p.id = fc.photo_id
+                    JOIN folders f ON f.id = p.folder_id
+                    WHERE p.program_id = %s
+                    """,
+                    (program_id,),
+                )
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Audit log v2 (event-photo-flow-with-oauth)
+# ---------------------------------------------------------------------------
+
+def insert_audit_log_v2(
+    action: str,
+    detail: str = "",
+    actor: str | None = None,
+    admin_account_id: int | None = None,
+) -> None:
+    """Insert an audit log entry that may carry an admin_account_id FK.
+    actor defaults to the admin's email when admin_account_id is provided
+    and actor is not explicitly supplied; falls back to 'admin' otherwise.
+    Best-effort: a logging failure must never block the action it describes."""
+    effective_actor = actor
+    if effective_actor is None and admin_account_id is not None:
+        acct = get_admin_account(admin_account_id)
+        effective_actor = acct["email"] if acct else "admin"
+    if effective_actor is None:
+        effective_actor = "admin"
+    try:
+        with get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO audit_log (actor, action, detail, admin_account_id)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (effective_actor, action, detail, admin_account_id),
+                )
+            conn.commit()
+    except Exception:
+        logger.warning("insert_audit_log_v2 failed silently", exc_info=True)
+
+
+def get_all_programs() -> list[dict]:
+    """All programs regardless of status, newest first. Used by the admin
+    events dashboard so inactive programs remain visible and manageable."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM programs ORDER BY created_at DESC"
+            )
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_audit_log_with_actors(limit: int = 500) -> list[dict]:
+    """Audit log entries enriched with the acting admin's email from
+    admin_accounts. Rows written before OAuth was added (or by the old
+    shared-password path) have admin_account_id IS NULL; the LEFT JOIN
+    leaves actor_email as NULL for those, and the template falls back to
+    the legacy actor text field."""
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.*, aa.email AS actor_email
+                FROM audit_log a
+                LEFT JOIN admin_accounts aa ON a.admin_account_id = aa.id
+                ORDER BY a.created_at DESC
+                LIMIT %s
+                """,
+                (limit,),
+            )
+            rows = cur.fetchall()
+        return [dict(r) for r in rows]

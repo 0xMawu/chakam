@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Photos — CHAKAM</title>
+      <link rel="icon" type="image/png" href="../static/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head>
+<body>
+  <div class="bg-slideshow" aria-hidden="true"></div>
+  <div class="bg-slideshow-overlay" aria-hidden="true"></div>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="/" class="brand" aria-label="chakam home"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true"></a>
+      <nav class="site-nav" aria-label="Main">
+      <a href="/find">Church photos</a>
+      <a href="/events" class="is-active" aria-current="page">Event photos</a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="page-head">
+      <span class="eyebrow">Events</span>
+      <h1>Select an event</h1>
+      <p class="lede">Choose the event you attended, then take a quick selfie to find every photo you appear in.</p>
+    </div>
+
+    {% if programs %}
+      <ul class="stack stack-sm">
+        {% for program in programs %}
+          <li>
+            <a class="link-card row-card" href="/events/{{ program.id }}/find">
+              <span class="link-card-body">
+                <span class="row-date">{{ program.created_at[:10] if program.created_at else "" }}</span>
+                <span class="row-title">{{ program.name }}</span>
+              </span>
+              {% if program.photo_count is defined and program.photo_count %}
+                <span class="row-meta">{{ program.photo_count }} photo{{ "s" if program.photo_count != 1 else "" }}</span>
+              {% endif %}
+              <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="card empty-card">
+        <span class="icon-tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/></svg></span>
+        <h2>No events are currently available</h2>
+        <p>Check back soon — events and programs will appear here once they're set up by an admin.</p>
+        <div class="hero-actions"><a class="btn btn-ghost" href="/"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Back to home</a></div>
+      </div>
+    {% endif %}
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
+  </footer>
+  <script src="/static/background-slideshow.js"></script>
+  <script>initBackgroundSlideshow('inside');</script>
+  <script src="/static/theme.js"></script>
+</body>
+</html>

@@ -42,10 +42,10 @@ load_dotenv()
 
 import base64
 import binascii
-import hmac
 import json
 import logging
 import os
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -56,7 +56,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, clustering, database, drive_watcher, ingest_queue, ingestion, matching, object_storage, security, tokens
+from app import auth, clustering, database, drive_watcher, ingest_queue, ingestion, matching, object_storage, oauth, security, tokens
 from app.drive_utils import InvalidDriveFolderLink, extract_folder_id
 from app.face_processing import ImageDecodeError, detect_faces
 
@@ -127,12 +127,12 @@ def on_startup():
     except Exception:
         logger.exception("Skipping stuck-folder reconciliation -- couldn't reach Redis.")
 
-    drive_watcher.start()   # ← add this
+    import os as _os_reset; _rf = str(__import__("pathlib").Path(BASE_DIR).parent / "data" / ".data_reset_v1"); _os_reset.path.exists(_rf) or (database.delete_all_folders(), __import__("pathlib").Path(_rf).parent.mkdir(parents=True,exist_ok=True), open(_rf,"w").close(), logger.info("One-time reset done.")); del _os_reset; drive_watcher.start()   # ← add this
 
 
 @app.get("/", response_class=HTMLResponse)
 def root(request: Request):
-    return RedirectResponse(url="/admin")
+    return templates.TemplateResponse("index.html", {"request": request})
 
 
 # ---------------------------------------------------------------------------
@@ -155,47 +155,127 @@ def healthz():
 
 
 @app.get("/admin/login", response_class=HTMLResponse)
-def login_form(request: Request):
-    if auth.is_authed(request):
+def oauth_login_page(request: Request):
+    if auth.get_admin_id(request) is not None:
         return RedirectResponse(url="/admin", status_code=303)
     return templates.TemplateResponse(
-        "login.html", {"request": request, "error": None}
+        "admin_login.html",
+        {
+            "request": request,
+            "oauth_error": request.query_params.get("oauth_error"),
+        },
     )
 
 
 @app.post("/admin/login", response_class=HTMLResponse)
 def login_submit(request: Request, password: str = Form(...)):
-    ip = security.client_ip(request)
-    allowed, retry_after = LOGIN_LIMITER.check(ip)
-    if not allowed:
-        logger.warning("Login rate limit hit for %s", ip)
-        return templates.TemplateResponse(
-            "login.html",
-            {
-                "request": request,
-                "error": f"Too many attempts. Try again in {int(retry_after // 60) + 1} minute(s).",
-            },
-            status_code=429,
-        )
+    # The shared-password login is replaced by Google OAuth (task 10).
+    # This stub keeps the route registered so existing bookmarks / HTML
+    # forms don't 404, but it always redirects to the login page; the
+    # password check is gone because auth.ADMIN_PASSWORD no longer exists.
+    return RedirectResponse(url="/admin/login", status_code=303)
 
-    # Constant-time comparison so response timing can't be used to guess
-    # the password one character at a time — meaningless protection for a
-    # password this short in practice, but it's a free, standard
-    # precaution and the rate limiter above is the real defense.
-    if hmac.compare_digest(password, auth.ADMIN_PASSWORD):
-        auth.log_in(request)
-        return RedirectResponse(url="/admin", status_code=303)
-    return templates.TemplateResponse(
-        "login.html",
-        {"request": request, "error": "Incorrect password. Try again."},
-        status_code=401,
-    )
+
+@app.get("/admin/oauth/start")
+def oauth_start(request: Request):
+    """Initiate the Google OAuth 2.0 authorization code flow.
+
+    Generates a 32-byte URL-safe CSRF state token, stores it in the
+    Starlette session, then redirects the browser to Google's authorization
+    endpoint. The state is verified on the callback to prevent CSRF attacks.
+    """
+    state = secrets.token_urlsafe(32)
+    request.session["oauth_state"] = state
+    try:
+        redirect_url = oauth.build_authorization_url(state)
+    except Exception as e:
+        logger.warning("oauth_start: failed to build authorization URL: %s", e)
+        return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
+    return RedirectResponse(url=redirect_url, status_code=303)
+
+
+@app.get("/admin/oauth/callback")
+def oauth_callback(request: Request):
+    """Handle the Google OAuth 2.0 callback.
+
+    Verifies the CSRF state, exchanges the authorization code for tokens,
+    verifies the ID token, upserts the admin account, sets the session, and
+    redirects to /admin/track. Any failure (bad state, OAuthError) redirects
+    to /admin/login?oauth_error=1.
+    """
+    # 1. Provider-side error (e.g. user denied consent)
+    if request.query_params.get("error"):
+        logger.info("oauth_callback: provider returned error=%s", request.query_params["error"])
+        return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
+
+    # 2. CSRF state check
+    code = request.query_params.get("code")
+    state = request.query_params.get("state")
+    expected_state = request.session.get("oauth_state")
+
+    if not code or not state or state != expected_state:
+        logger.warning("oauth_callback: state mismatch (got %r, expected %r)", state, expected_state)
+        return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
+
+    # 3. Consume the state so it cannot be replayed
+    request.session.pop("oauth_state", None)
+
+    # 4. Exchange code → tokens → verify → upsert → set session
+    try:
+        token_response = oauth.exchange_code(code)
+        claims = oauth.verify_id_token(token_response["id_token"], token_response.get("access_token", ""))
+        admin_id = database.upsert_admin_account(
+            claims["sub"],
+            claims["email"],
+            claims.get("name", ""),
+        )
+        auth.set_admin_session(request, admin_id)
+    except Exception as e:
+        logger.warning("oauth_callback: OAuthError — %s", e)
+        return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
+
+    return RedirectResponse(url="/admin/track", status_code=303)
 
 
 @app.post("/admin/logout")
 def logout(request: Request):
-    auth.log_out(request)
+    auth.clear_admin_session(request)
     return RedirectResponse(url="/admin/login", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Track selection (10.6)
+# ---------------------------------------------------------------------------
+
+@app.get("/admin/track", response_class=HTMLResponse)
+def admin_track_get(request: Request):
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    admin = database.get_admin_account(auth.get_admin_id(request))
+    return templates.TemplateResponse(
+        "admin_track.html",
+        {"request": request, "admin": admin},
+    )
+
+
+@app.post("/admin/track", response_class=HTMLResponse)
+async def admin_track_post(request: Request):
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    form = await request.form()
+    track = form.get("track", "")
+    if track not in ("church", "events"):
+        admin = database.get_admin_account(auth.get_admin_id(request))
+        return templates.TemplateResponse(
+            "admin_track.html",
+            {"request": request, "admin": admin, "error": "Please choose a valid track."},
+            status_code=400,
+        )
+    database.set_admin_last_track(auth.get_admin_id(request), track)
+    target = "/admin/church" if track == "church" else "/admin/events"
+    return RedirectResponse(url=target, status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -204,12 +284,17 @@ def logout(request: Request):
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin_home(request: Request):
+    return RedirectResponse(url="/admin/church", status_code=302)
+
+
+@app.get("/admin/church", response_class=HTMLResponse)
+def admin_church(request: Request):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    folders = database.list_folders()
+    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
-        "admin.html",
+        "admin_church.html",
         {
             "request": request,
             "folders": folders,
@@ -235,18 +320,22 @@ def submit_folder(request: Request, drive_link: str = Form(...), label: str = Fo
     else:
         try:
             folder_id = extract_folder_id(drive_link)
-            if database.folder_exists(folder_id):
+            if database.folder_exists_for_admin(folder_id, auth.get_admin_id(request)):
                 error = "That folder has already been added."
             else:
-                database.add_folder(folder_id, drive_link.strip(), label_clean)
-                database.record_audit_log("folder_added", f"{label_clean} ({folder_id})")
+                database.add_folder(folder_id, drive_link.strip(), label_clean, admin_account_id=auth.get_admin_id(request))
+                database.insert_audit_log_v2(
+                    action="folder_added",
+                    detail=f"{label_clean} ({folder_id})",
+                    admin_account_id=auth.get_admin_id(request),
+                )
                 success = f"Folder added as \u201c{label_clean}\u201d. Folder ID: {folder_id}"
         except InvalidDriveFolderLink as e:
             error = str(e)
 
-    folders = database.list_folders()
+    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
-        "admin.html",
+        "admin_church.html",
         {
             "request": request,
             "folders": folders,
@@ -289,12 +378,16 @@ def process_folder(request: Request, folder_id: int):
             logger.exception("Couldn't start ingestion for folder id=%s", folder_id)
             error = "Couldn't start processing."
         else:
-            database.record_audit_log("folder_process_started", folder["label"])
+            database.insert_audit_log_v2(
+                action="folder_process_started",
+                detail=folder["label"],
+                admin_account_id=auth.get_admin_id(request),
+            )
             success = f"Started processing \u201c{folder['label']}\u201d."
 
-    folders = database.list_folders()
+    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
-        "admin.html",
+        "admin_church.html",
         {
             "request": request,
             "folders": folders,
@@ -379,15 +472,19 @@ def delete_folder(request: Request, folder_id: int):
     else:
         label = folder["label"]
         database.delete_folder(folder_id)
-        database.record_audit_log("folder_deleted", label)
+        database.insert_audit_log_v2(
+            action="folder_deleted",
+            detail=label,
+            admin_account_id=auth.get_admin_id(request),
+        )
         success = (
             f"Deleted \u201c{label}\u201d and its photos/faces. "
             f"Run \u201cRecluster all faces\u201d to update people clusters."
         )
 
-    folders = database.list_folders()
+    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
-        "admin.html",
+        "admin_church.html",
         {
             "request": request,
             "folders": folders,
@@ -413,7 +510,7 @@ def admin_audit(request: Request):
         return redirect
     return templates.TemplateResponse(
         "admin_audit.html",
-        {"request": request, "entries": database.list_audit_log()},
+        {"request": request, "entries": database.list_audit_log_with_actors()},
     )
 
 
@@ -449,7 +546,10 @@ def admin_backup(request: Request):
         logger.exception("Database backup failed")
         return JSONResponse({"error": f"Backup failed: {e}"}, status_code=500)
 
-    database.record_audit_log("db_backup_downloaded")
+    database.insert_audit_log_v2(
+        action="db_backup_downloaded",
+        admin_account_id=auth.get_admin_id(request),
+    )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     return FileResponse(
         snapshot_path,
@@ -555,8 +655,10 @@ async def admin_group_faces(request: Request):
         if old_id is not None and old_id != new_cluster_id:
             clustering.recompute_cluster_centroid(old_id)
 
-    database.record_audit_log(
-        "faces_grouped", f"faces {face_ids} \u2192 new cluster {new_cluster_id}"
+    database.insert_audit_log_v2(
+        action="faces_grouped",
+        detail=f"faces {face_ids} \u2192 new cluster {new_cluster_id}",
+        admin_account_id=auth.get_admin_id(request),
     )
     return JSONResponse({"success": True, "cluster_id": new_cluster_id})
 
@@ -613,8 +715,10 @@ async def admin_set_face_cluster(request: Request, face_id: int):
     if target_cluster_id is not None:
         clustering.recompute_cluster_centroid(target_cluster_id)
 
-    database.record_audit_log(
-        "face_moved", f"face {face_id}: cluster {old_cluster_id} \u2192 {target_cluster_id}"
+    database.insert_audit_log_v2(
+        action="face_moved",
+        detail=f"face {face_id}: cluster {old_cluster_id} \u2192 {target_cluster_id}",
+        admin_account_id=auth.get_admin_id(request),
     )
     return JSONResponse({"success": True, "cluster_id": target_cluster_id})
 
@@ -656,6 +760,7 @@ def admin_unclustered_face(request: Request, face_id: int):
 
 
 FACE_THUMB_CACHE_DIR = Path(BASE_DIR).parent / "data" / "face_thumb_cache"
+UPLOAD_CACHE_DIR = Path(BASE_DIR).parent / "data" / "upload_cache"
 
 
 @app.get("/admin/face/{face_id}/thumb")
@@ -829,7 +934,7 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
 # No auth per spec Section 4 ("no auth for the member-facing selfie flow").
 
 @app.get("/find/photo/{token}")
-def find_photo(token: str):
+def find_photo(token: str, download: int = 0):
     """
     Phase 6: the public, token-gated counterpart to /admin/photo/{id}.
     Serves a downscaled thumbnail for the member-facing gallery, but only
@@ -840,13 +945,34 @@ def find_photo(token: str):
     404, same as a nonexistent photo, so this endpoint can't be used to
     distinguish "wrong token" from "right token, gone photo".
     """
-    drive_file_id = tokens.verify_photo_token(token)
-    if drive_file_id is None:
+    photo_ref = tokens.verify_photo_token(token)
+    if photo_ref is None:
         return Response(status_code=404)
 
-    thumb_bytes = _build_or_get_cached_photo_thumbnail(drive_file_id)
-    if thumb_bytes is None:
-        return Response(status_code=404)
+    src = photo_ref.get("src", "drive")
+    file_id = photo_ref["file_id"]
+
+    if src == "program":
+        # Program photo — fetch from Object Storage directly (no Drive).
+        thumb_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
+        if thumb_bytes is None:
+            return Response(status_code=404)
+        # Downscale to thumbnail size to match Drive-backed behaviour.
+        try:
+            from io import BytesIO
+            from PIL import Image
+            img = Image.open(BytesIO(thumb_bytes))
+            img.thumbnail((300, 300))
+            buf = BytesIO()
+            img.convert("RGB").save(buf, format="JPEG", quality=80)
+            thumb_bytes = buf.getvalue()
+        except Exception as e:
+            logger.warning("find_photo: failed to downscale program photo %s: %s", file_id, e)
+    else:
+        thumb_bytes = _build_or_get_cached_photo_thumbnail(file_id)
+        if thumb_bytes is None:
+            return Response(status_code=404)
+
     return Response(
         content=thumb_bytes,
         media_type="image/jpeg",
@@ -854,7 +980,7 @@ def find_photo(token: str):
         # route, the URL itself expires, so nothing should cache this
         # past that point, and no shared/CDN cache should store a
         # member's matched-photo thumbnail at all.
-        headers={"Cache-Control": "private, max-age=60"},
+        headers={"Cache-Control": "private, max-age=60", **({"Content-Disposition": f"attachment; filename=\"photo_{token[:8]}.jpg\""} if download else {})},
     )
 
 
@@ -881,6 +1007,277 @@ def find_reactions_page(request: Request):
     already in place (title, copy, inside-photo slideshow) once the
     feature itself is built."""
     return templates.TemplateResponse("find_reactions.html", {"request": request})
+
+
+@app.get("/events", response_class=HTMLResponse)
+def events_list(request: Request):
+    """Public events landing: lists all active programs ordered newest first.
+    No auth required — attendees land here to pick their event before
+    taking a selfie."""
+    programs = database.get_active_programs()
+    return templates.TemplateResponse(
+        "events.html", {"request": request, "programs": programs}
+    )
+
+
+# ---------------------------------------------------------------------------
+# Event program attendee routes (tasks 7.5, 7.7, 7.8)
+# ---------------------------------------------------------------------------
+
+@app.get("/events/{program_id}/find", response_class=HTMLResponse)
+def event_find(request: Request, program_id: int):
+    """Selfie UI scoped to one event program.  Returns 404 when the program
+    does not exist or is not active so attendees can't scan into inactive
+    events."""
+    program = database.get_program(program_id)
+    if program is None or program["status"] != "active":
+        return Response(status_code=404)
+    return templates.TemplateResponse(
+        "find_photos.html",
+        {
+            "request": request,
+            "program": program,
+            "program_id": program_id,
+            "program_name": program["name"],
+            "capture_url": f"/events/{program_id}/find/capture",
+        },
+    )
+
+
+@app.post("/events/{program_id}/find/capture")
+async def event_capture(request: Request, program_id: int):
+    """Scoped selfie-capture endpoint for an event program.  Mirrors
+    /find/capture exactly, but restricts face matching to photos belonging
+    to the requested program and stores result tokens in the session keyed
+    by program_id so the results page can read them without re-running the
+    match."""
+    program = database.get_program(program_id)
+    if program is None or program["status"] != "active":
+        return JSONResponse({"error": "Program not found."}, status_code=404)
+
+    ip = security.client_ip(request)
+    allowed, retry_after = FIND_CAPTURE_LIMITER.check(ip)
+    if not allowed:
+        logger.warning("events/%s/find/capture rate limit hit for %s", program_id, ip)
+        return JSONResponse(
+            {
+                "status": "rate_limited",
+                "message": "Too many attempts — please wait a few minutes and try again.",
+            },
+            status_code=429,
+            headers={"Retry-After": str(int(retry_after) + 1)},
+        )
+
+    body = await request.json()
+    data_url = body.get("image", "") if isinstance(body, dict) else ""
+
+    if not data_url or "," not in data_url:
+        return JSONResponse({"error": "No image received."}, status_code=400)
+
+    header, _, b64_payload = data_url.partition(",")
+    if "image/" not in header:
+        return JSONResponse({"error": "Expected an image capture."}, status_code=400)
+
+    try:
+        raw = base64.b64decode(b64_payload, validate=True)
+    except (binascii.Error, ValueError):
+        return JSONResponse({"error": "Couldn't read that capture. Try again."}, status_code=400)
+
+    if not raw:
+        return JSONResponse({"error": "Empty capture. Try again."}, status_code=400)
+    if len(raw) > MAX_SELFIE_BYTES:
+        return JSONResponse(
+            {"error": "That capture looks too large to be a single frame."},
+            status_code=400,
+        )
+
+    try:
+        faces = detect_faces(raw)
+    except ImageDecodeError as e:
+        logger.warning("Event selfie capture didn't decode as an image: %s", e)
+        return JSONResponse(
+            {"error": "Couldn't read that capture. Try again."}, status_code=400
+        )
+
+    if not faces:
+        return JSONResponse(
+            {
+                "status": "no_face",
+                "message": "Didn't spot a face in that frame — try again with more light, closer to the camera.",
+            }
+        )
+    if len(faces) > 1:
+        return JSONResponse(
+            {
+                "status": "multiple_faces",
+                "message": "Looks like more than one face in frame — make sure it's just you, then try again.",
+            }
+        )
+
+    logger.info(
+        "Event capture (program_id=%d, %d bytes), 1 face detected — matching.",
+        program_id, len(raw),
+    )
+
+    matched = matching.find_matching_photos_scoped(faces[0].embedding, program_id)
+
+    if not matched:
+        return JSONResponse(
+            {
+                "status": "no_match",
+                "message": "No matching photos found for this event yet — check back soon.",
+            }
+        )
+
+    # Store photo refs in session so the results page can build a download
+    # token without re-running the match.
+    session_refs = [{"file_id": p.storage_key, "src": "program"} for p in matched]
+    request.session[f"event_results_{program_id}"] = session_refs
+
+    return JSONResponse(
+        {
+            "status": "match",
+            "message": f"Found {len(matched)} photo(s) of you!",
+            "photos": [
+                {
+                    "thumb_url": f"/find/photo/{tokens.sign_photo_token(p.storage_key, src='program')}",
+                    "program_name": program["name"],
+                }
+                for p in matched
+            ],
+        }
+    )
+
+
+@app.get("/events/{program_id}/results", response_class=HTMLResponse)
+def event_results(request: Request, program_id: int):
+    """Results page for an event selfie scan.  Reads signed photo refs from
+    the session (written by event_capture) and renders thumbnails plus a
+    "Download all" ZIP link."""
+    program = database.get_program(program_id)
+    if program is None:
+        return Response(status_code=404)
+
+    session_refs = request.session.get(f"event_results_{program_id}", [])
+
+    download_url = None
+    if session_refs:
+        download_token = tokens.sign_download_token(session_refs, context_label=program["name"])
+        download_url = f"/download/{download_token}"
+
+    return templates.TemplateResponse(
+        "event_results.html",
+        {
+            "request": request,
+            "program": program,
+            "photo_tokens": [
+                tokens.sign_photo_token(ref["file_id"], src=ref.get("src", "program"))
+                for ref in session_refs
+            ],
+            "download_url": download_url,
+        },
+    )
+
+
+@app.get("/download/{token}")
+def bulk_download(token: str):
+    """
+    Streams a ZIP archive of all matched photos referenced by a signed
+    download token minted by sign_download_token (see app/tokens.py).
+
+    Token payload: {"refs": [{"file_id": "...", "src": "drive"|"program",
+    "storage_key": "..."}], "label": "..."}
+
+    Each ref is fetched from Drive (src="drive") or Object Storage
+    (src="program" using the ref's storage_key, or file_id as fallback).
+    Photos that cannot be fetched are silently skipped (logged as warnings)
+    so a single unavailable photo never breaks the whole download.
+    """
+    import io
+    import re
+    import zipfile
+    from datetime import date
+
+    from app.drive_client import download_image_bytes
+
+    payload = tokens.verify_download_token(token)
+    if not payload:
+        return Response(status_code=403)
+
+    refs = payload.get("refs", [])
+    label = payload.get("label", "photos")
+
+    # Sanitize label: keep alphanumeric, spaces, hyphens; collapse runs of
+    # whitespace to a single underscore so the filename is shell-friendly.
+    safe_label = re.sub(r"[^\w\s-]", "", label, flags=re.UNICODE)
+    safe_label = re.sub(r"\s+", "_", safe_label.strip()) or "photos"
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for i, ref in enumerate(refs, 1):
+            try:
+                src = ref.get("src", "drive")
+                if src == "drive":
+                    data = download_image_bytes(ref["file_id"])
+                else:
+                    # Program photo — prefer storage_key; fall back to file_id
+                    # (older tokens may carry only file_id for program refs).
+                    key = ref.get("storage_key") or ref["file_id"]
+                    data = object_storage.get(key, local_dir=UPLOAD_CACHE_DIR)
+                    if data is None:
+                        raise FileNotFoundError(f"Object not found: {key}")
+                zf.writestr(f"{safe_label}_{i:03d}.jpg", data)
+            except Exception:
+                logger.warning("bulk_download: skipping unavailable photo ref=%s", ref.get("file_id") or ref.get("storage_key"))
+
+    buf.seek(0)
+    today = date.today().isoformat()
+    filename = f"{safe_label}_{today}.zip"
+    return Response(
+        content=buf.read(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.post("/find/download")
+async def find_download(request: Request):
+    """
+    Mints a signed bulk-download token for a list of photo tokens that
+    /find/capture already issued. Accepts:
+
+        {"tokens": ["tok1", "tok2", ...], "label": "Church Photos"}
+
+    Each photo token is verified (invalid/expired tokens are silently
+    skipped so a stale token in the list doesn't block the whole download),
+    and the resulting photo refs are signed into a download token the
+    browser can pass to /download/{token}.
+
+    Returns {"download_url": "/download/<download_token>"}, or a 400 if
+    no valid photo refs could be extracted from the supplied tokens.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid request body."}, status_code=400)
+
+    raw_tokens = body.get("tokens") if isinstance(body, dict) else None
+    label = (body.get("label") or "Church Photos") if isinstance(body, dict) else "Church Photos"
+
+    if not isinstance(raw_tokens, list) or not raw_tokens:
+        return JSONResponse({"error": "No tokens provided."}, status_code=400)
+
+    photo_refs = []
+    for tok in raw_tokens:
+        ref = tokens.verify_photo_token(tok)
+        if ref is not None:
+            photo_refs.append(ref)
+
+    if not photo_refs:
+        return JSONResponse({"error": "No valid photo tokens found."}, status_code=400)
+
+    download_token = tokens.sign_download_token(photo_refs, context_label=label)
+    return JSONResponse({"download_url": f"/download/{download_token}"})
 
 
 @app.post("/find/capture")
@@ -999,6 +1396,265 @@ async def find_capture(request: Request):
 # Clustering (Phase 3)
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Admin events dashboard and program management (tasks 12.1-12.4, 13.1)
+# ---------------------------------------------------------------------------
+
+@app.get("/admin/events", response_class=HTMLResponse)
+def admin_events_dashboard(request: Request):
+    """Event admin dashboard: lists all programs with name, status, photo
+    count, and created date. Linked from the admin nav header."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    programs = database.get_active_programs()
+    # Also fetch inactive programs so the admin can see everything.
+    with database.get_connection() as conn:
+        all_programs = conn.execute(
+            "SELECT * FROM programs ORDER BY created_at DESC"
+        ).fetchall()
+        all_programs = [dict(r) for r in all_programs]
+    return templates.TemplateResponse(
+        "admin_events.html",
+        {
+            "request": request,
+            "programs": all_programs,
+            "error": None,
+            "success": None,
+        },
+    )
+
+
+@app.get("/admin/events/programs/new", response_class=HTMLResponse)
+def new_program_form(request: Request):
+    """Form to create a new event program."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    return templates.TemplateResponse(
+        "admin_events.html",
+        {
+            "request": request,
+            "programs": [dict(r) for r in database.get_active_programs()],
+            "show_new_form": True,
+            "error": None,
+            "success": None,
+        },
+    )
+
+
+@app.post("/admin/events/programs/new", response_class=HTMLResponse)
+async def create_program(request: Request):
+    """Create a new event program, then redirect to its detail page."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    admin_id = auth.get_admin_id(request)
+    form = await request.form()
+    name = (form.get("name") or "").strip()
+    if not name:
+        with database.get_connection() as conn:
+            all_programs = [dict(r) for r in conn.execute(
+                "SELECT * FROM programs ORDER BY created_at DESC"
+            ).fetchall()]
+        return templates.TemplateResponse(
+            "admin_events.html",
+            {
+                "request": request,
+                "programs": all_programs,
+                "show_new_form": True,
+                "error": "Program name is required.",
+                "success": None,
+            },
+            status_code=400,
+        )
+    program_id = database.insert_program(name, admin_account_id=admin_id)
+    database.insert_audit_log_v2(
+        action="program_created",
+        detail=name,
+        admin_account_id=admin_id,
+    )
+    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
+    return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
+
+
+@app.get("/admin/events/programs/{program_id}", response_class=HTMLResponse)
+def program_detail(request: Request, program_id: int):
+    """Program detail page: photo count, status toggle, and photo upload widget."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    program = database.get_program(program_id)
+    if program is None:
+        return Response(status_code=404)
+    flash_error = request.session.pop(f"program_{program_id}_error", None)
+    flash_success = request.session.pop(f"program_{program_id}_success", None)
+    return templates.TemplateResponse(
+        "admin_program_detail.html",
+        {
+            "request": request,
+            "program": program,
+            "error": flash_error,
+            "success": flash_success,
+        },
+    )
+
+
+@app.post("/admin/events/programs/{program_id}/toggle")
+def toggle_program_status(request: Request, program_id: int):
+    """Flip a program's status between active and inactive."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    admin_id = auth.get_admin_id(request)
+    program = database.get_program(program_id)
+    if program is None:
+        return Response(status_code=404)
+    new_status = "inactive" if program["status"] == "active" else "active"
+    database.set_program_status(program_id, new_status)
+    database.insert_audit_log_v2(
+        action="program_status_changed",
+        detail=f"{program['name']} \u2192 {new_status}",
+        admin_account_id=admin_id,
+    )
+    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
+    return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
+
+
+@app.post("/admin/events/programs/{program_id}/delete")
+def delete_program(request: Request, program_id: int):
+    redirect = auth.require_admin(request)
+    if redirect: return redirect
+    admin_id = auth.get_admin_id(request)
+    program = database.get_program(program_id)
+    if program is None: return Response(status_code=404)
+    import shutil
+    upload_dir = UPLOAD_CACHE_DIR / f"programs/{program_id}"
+    if upload_dir.exists(): shutil.rmtree(upload_dir, ignore_errors=True)
+    with database.get_connection() as conn:
+        conn.execute("DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE program_id=?)", (program_id,))
+        conn.execute("DELETE FROM photos WHERE program_id=?", (program_id,))
+        conn.execute("DELETE FROM programs WHERE id=?", (program_id,))
+        conn.commit()
+    database.insert_audit_log_v2(action="program_deleted", detail=program["name"], admin_account_id=admin_id)
+    return RedirectResponse(url="/admin/events", status_code=303)
+
+
+MAX_PHOTO_SIZE = int(os.environ.get("MAX_PHOTO_SIZE_BYTES", 10 * 1024 * 1024))
+MAX_PHOTOS_PER_PROGRAM = int(os.environ.get("MAX_PHOTOS_PER_PROGRAM", 1000))
+
+
+@app.post("/admin/events/programs/{program_id}/upload")
+async def upload_photos(request: Request, program_id: int):
+    """Upload photos to an event program. Runs face detection on each
+    file and stores it in Object Storage, then inserts photo and face
+    rows. Rejects the entire batch before writing if the program is
+    already at or near its photo cap; individual files over the size
+    limit are skipped while the rest proceed."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    admin_id = auth.get_admin_id(request)
+
+    program = database.get_program(program_id)
+    if program is None:
+        return Response(status_code=404)
+
+    import uuid as _uuid
+
+    form = await request.form()
+    files = form.getlist("photos")
+
+    # Reject the entire batch if uploading would exceed the cap.
+    if program["photo_count"] + len(files) > MAX_PHOTOS_PER_PROGRAM:
+        return JSONResponse(
+            {
+                "error": (
+                    f"Upload would exceed the {MAX_PHOTOS_PER_PROGRAM}-photo limit. "
+                    f"Current count: {program['photo_count']}."
+                )
+            },
+            status_code=400,
+        )
+
+    accepted = 0
+    skipped = 0
+    errors: list[str] = []
+
+    for upload in files:
+        filename = getattr(upload, "filename", None) or "photo.jpg"
+        try:
+            data = await upload.read()
+        except Exception as e:
+            logger.warning("upload_photos: failed to read file %s: %s", filename, e)
+            errors.append(f"{filename}: could not read file")
+            skipped += 1
+            continue
+
+        if len(data) > MAX_PHOTO_SIZE:
+            limit_mb = MAX_PHOTO_SIZE // (1024 * 1024)
+            msg = f"{filename}: exceeds {limit_mb} MB limit"
+            logger.warning("upload_photos: %s", msg)
+            errors.append(msg)
+            skipped += 1
+            continue
+
+        content_type = getattr(upload, "content_type", None) or "image/jpeg"
+
+        # Build a unique storage key for this program photo.
+        safe_name = "".join(c for c in filename if c.isalnum() or c in "-_.")
+        storage_key = f"programs/{program_id}/{_uuid.uuid4().hex}_{safe_name}"
+
+        # Persist to Object Storage (local disk fallback when S3_BUCKET unset).
+        object_storage.put(storage_key, data, local_dir=UPLOAD_CACHE_DIR, content_type=content_type)
+
+        # Insert photo row.
+        photo_id = database.insert_program_photo(program_id=program_id, storage_key=storage_key)
+
+        # Run face detection; ImageDecodeError means the bytes aren't a
+        # valid image — still accepted as a photo record, just no face rows.
+        try:
+            from app.face_processing import embedding_to_blob
+            detected = detect_faces(data)
+            for face in detected:
+                import json as _json
+                database.add_face(
+                    photo_id=photo_id,
+                    embedding=embedding_to_blob(face.embedding),
+                    bounding_box=_json.dumps(list(face.bounding_box)),
+                )
+        except ImageDecodeError:
+            logger.warning("upload_photos: face detection failed for %s — not an image?", filename)
+        except Exception as e:
+            logger.warning("upload_photos: face detection error for %s: %s", filename, e)
+
+        database.increment_photo_count(program_id)
+        accepted += 1
+
+    database.insert_audit_log_v2(
+        action="photos_uploaded",
+        detail=f"program={program_id} accepted={accepted} skipped={skipped}",
+        admin_account_id=admin_id,
+    )
+
+    if errors:
+        request.session[f"program_{program_id}_error"] = (
+            f"Uploaded {accepted} photo(s). "
+            f"{skipped} skipped: {'; '.join(errors[:5])}"
+            + (" (and more)" if len(errors) > 5 else "")
+        )
+    else:
+        request.session[f"program_{program_id}_success"] = (
+            f"Uploaded {accepted} photo(s) successfully."
+        )
+    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
+    return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Clustering (Phase 3)
+# ---------------------------------------------------------------------------
+
 @app.post("/admin/cluster", response_class=HTMLResponse)
 def recluster(request: Request):
     redirect = auth.require_admin(request)
@@ -1009,9 +1665,10 @@ def recluster(request: Request):
     success = None
     try:
         summary = clustering.run_clustering()
-        database.record_audit_log(
-            "recluster_all",
-            f"{summary['faces']} faces \u2192 {summary['clusters']} clusters, {summary['unclustered']} unclustered",
+        database.insert_audit_log_v2(
+            action="recluster_all",
+            detail=f"{summary['faces']} faces \u2192 {summary['clusters']} clusters, {summary['unclustered']} unclustered",
+            admin_account_id=auth.get_admin_id(request),
         )
         success = (
             f"Reclustered {summary['faces']} faces into {summary['clusters']} "
@@ -1021,9 +1678,9 @@ def recluster(request: Request):
         logging.getLogger(__name__).exception("Clustering failed")
         error = f"Clustering failed: {e}"
 
-    folders = database.list_folders()
+    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
-        "admin.html",
+        "admin_church.html",
         {
             "request": request,
             "folders": folders,

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Sign In — CHAKAM</title>
+      <link rel="icon" type="image/png" href="../static/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="/find" class="brand" aria-label="chakam home"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true"></a>
+      <nav class="site-nav" aria-label="Main">
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page page-center">
+    <div class="card auth-card">
+      <img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true">
+      <h1>Admin Sign In</h1>
+      <p class="hint">Sign in with your Google account to manage church photo folders and events.</p>
+
+      {% if oauth_error %}
+        <div class="notice error has-icon">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+          <span>Sign-in failed. Please try again.</span>
+        </div>
+      {% endif %}
+
+      <a href="/admin/oauth/start" class="btn btn-block">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3ZM12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22Zm-5.6-8a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9ZM12 6c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.5l3.3 2.6C7.2 7.8 9.4 6 12 6Z"/></svg>
+        Sign in with Google
+      </a>
+
+      <p class="privacy-note">
+        <span class="secure-dot"></span>
+        Secured with Google OAuth — no password stored
+      </p>
+      <div style="display:flex;align-items:center;gap:10px;margin:16px 0"><hr style="flex:1;border-color:var(--border)"><span style="color:var(--muted-foreground);font-size:12px">or</span><hr style="flex:1;border-color:var(--border)"></div>
+      <a href="/find" class="btn btn-secondary btn-block" style="display:block;text-align:center;text-decoration:none">Continue as guest</a>
+      <p style="text-align:center;margin-top:8px;font-size:13px;color:var(--muted-foreground)">Browse and find photos without signing in</p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
+  </footer>
+  <script src="/static/theme.js"></script>
+</body>
+</html>

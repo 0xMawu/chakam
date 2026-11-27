@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event Photos — CHAKAM</title>
+      <link rel="icon" type="image/png" href="../static/favicon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a href="/" class="brand" aria-label="chakam home"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true"></a>
+      <nav class="site-nav" aria-label="Main">
+      <a href="/admin/church">Church photos</a>
+      <a href="/admin/events" class="is-active" aria-current="page">Event photos</a>
+      <a href="/admin/audit">Audit log</a>
+      <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      <form class="logout-form" method="post" action="/admin/logout"><button type="submit" class="nav-btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Log out</button></form>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page page-wide">
+    <div class="page-head is-row">
+      <div>
+        <span class="eyebrow">Admin</span>
+        <h1>Event Photos</h1>
+      </div>
+      <a href="/admin/events/programs/new" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg> New program</a>
+    </div>
+
+    {% if error %}
+      <div class="notice error">{{ error }}</div>
+    {% endif %}
+    {% if success %}
+      <div class="notice success">{{ success }}</div>
+    {% endif %}
+
+    {% if show_new_form is defined and show_new_form %}
+    <div class="panel">
+      <h2>Create a new program</h2>
+      <p class="hint">Give the event a name, e.g. "Sunday Service – 19 Jan 2025".</p>
+      <form method="post" action="/admin/events/programs/new">
+        <div class="field">
+          <label for="name">Program name</label>
+          <input type="text" id="name" name="name" placeholder="e.g. Morning Service — Jan 19" required autofocus>
+        </div>
+        <button type="submit" class="btn">Create program</button>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="panel">
+      <h2>All programs</h2>
+      {% if programs %}
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Status</th>
+            <th>Photos</th>
+            <th>Created</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in programs %}
+          <tr>
+            <td><a href="/admin/events/programs/{{ p.id }}" class="row-link">{{ p.name }}</a></td>
+            <td><span class="badge {{ p.status }}">{{ p.status }}</span></td>
+            <td>{{ p.photo_count }}</td>
+            <td style="color:var(--muted-foreground);font-size:13px;">{{ p.created_at[:10] if p.created_at else '—' }}</td>
+            <td style="text-align:right"><a href="/admin/events/programs/{{ p.id }}" class="btn btn-small btn-secondary">Manage <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+        <p class="empty-state">No programs yet. Create one above.</p>
+      {% endif %}
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
+  </footer>
+  <script src="/static/theme.js"></script>
+</body>
+</html>
