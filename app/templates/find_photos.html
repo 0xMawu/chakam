@@ -277,7 +277,13 @@
       grid.className = 'gallery-grid';
       // Collect the signed photo tokens so we can build a download token.
       var photoTokens = [];
-      photos.forEach(function(photo) {
+      // Build a sanitised folder prefix for filenames (e.g. "Sunday Service Jan 12" → "Sunday_Service_Jan_12").
+      // All photos in one match result share the same folder_label; fall back to "photo" if absent.
+      var folderPrefix = (photos[0] && photos[0].folder_label)
+        ? photos[0].folder_label.trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '_')
+        : 'photo';
+      _folderPrefix = folderPrefix;
+      photos.forEach(function(photo, photoIdx) {
         // thumb_url is "/find/photo/{token}" — extract the token portion.
         var tok = photo.thumb_url.replace(/^\/find\/photo\//, '');
         if (tok) photoTokens.push(tok);
@@ -287,7 +293,7 @@
         a.href = '#';
         a.setAttribute('data-thumb', photo.thumb_url);
         a.setAttribute('data-drive', photo.drive_view_url);
-        a.onclick = (function(t,d){ return function(e){ e.preventDefault(); openLightbox(t,d); }; })(photo.thumb_url, photo.drive_view_url);
+        a.onclick = (function(t,d,idx){ return function(e){ e.preventDefault(); openLightbox(t,d,idx); }; })(photo.thumb_url, photo.drive_view_url, photoIdx);
         var img = document.createElement('img');
         img.src = photo.thumb_url;
         img.alt = photo.folder_label || 'Matched photo';
@@ -309,7 +315,7 @@
         dlBtn.className = 'primary-button';
         dlBtn.style.cssText = 'margin-top:14px;width:100%;';
         dlBtn.innerHTML = '<svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg> Download all';
-        dlBtn.onclick = function() { downloadAll(photoTokens, dlBtn); };
+        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix, dlBtn); };
         noticeResult.appendChild(dlBtn);
       }
 
@@ -322,7 +328,7 @@
             var dlLink = document.createElement('a');
             dlLink.className = 'gallery-download';
             dlLink.href = '/find/photo/' + tok + '?download=1';
-            dlLink.download = 'photo_' + (idx + 1) + '.jpg';
+            dlLink.download = folderPrefix + '_' + (idx + 1) + '.jpg';
             dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
             dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
             items[idx].appendChild(dlLink);
@@ -333,7 +339,7 @@
       noticeResult.hidden = false;
     }
 
-    async function downloadAll(photoTokens, btn) {
+    async function downloadAll(photoTokens, folderPrefix, btn) {
       var origHTML = btn.innerHTML;
       btn.disabled = true;
       btn.innerHTML = 'Downloading…';
@@ -347,7 +353,7 @@
         var tok = photoTokens[i];
         var a = document.createElement('a');
         a.href = '/find/photo/' + tok + '?download=1';
-        a.download = 'photo_' + (i + 1) + '.jpg';
+        a.download = folderPrefix + '_' + (i + 1) + '.jpg';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -364,18 +370,20 @@
     }
 
 
-    function openLightbox(thumbUrl, driveUrl) {
+    // folderPrefix is set by renderMatches and reused by openLightbox.
+    var _folderPrefix = 'photo';
+
+    function openLightbox(thumbUrl, driveUrl, idx) {
       var lb = document.getElementById('photoLightbox');
       var img = document.getElementById('lightboxImg');
       var link = document.getElementById('lightboxLink');
       var dlLink = document.getElementById('lightboxDownload');
       img.src = thumbUrl;
       link.href = driveUrl || '#';
-      // Build a download link for the full-res photo via the token route.
       var tok = thumbUrl.replace(/^\/find\/photo\//, '');
       if (dlLink && tok) {
         dlLink.href = '/find/photo/' + tok + '?download=1';
-        dlLink.download = 'photo.jpg';
+        dlLink.download = _folderPrefix + '_' + ((idx !== undefined ? idx : 0) + 1) + '.jpg';
       }
       lb.hidden = false;
       document.body.style.overflow = 'hidden';
