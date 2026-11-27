@@ -313,31 +313,48 @@
         noticeResult.appendChild(dlBtn);
       }
 
+      // Individual download link for each photo in the lightbox
+      photos.forEach(function(photo, idx) {
+        var tok = photo.thumb_url.replace(/^\/find\/photo\//, '');
+        if (tok) {
+          var items = grid.querySelectorAll('.gallery-item');
+          if (items[idx]) {
+            var dlLink = document.createElement('a');
+            dlLink.className = 'gallery-download';
+            dlLink.href = '/find/photo/' + tok + '?download=1';
+            dlLink.download = 'photo_' + (idx + 1) + '.jpg';
+            dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
+            dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
+            items[idx].appendChild(dlLink);
+          }
+        }
+      });
+
       noticeResult.hidden = false;
     }
 
     async function downloadAll(photoTokens, btn) {
       var origHTML = btn.innerHTML;
       btn.disabled = true;
-      btn.innerHTML = 'Preparing download…';
-      try {
-        var resp = await fetch('/find/download', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tokens: photoTokens, label: 'Church Photos' })
-        });
-        var data = await resp.json();
-        if (!resp.ok || !data.download_url) {
-          showError(data.error || 'Could not prepare download. Please try again.');
-        } else {
-          window.open(data.download_url, '_blank');
+      btn.innerHTML = 'Downloading…';
+      var i = 0;
+      function next() {
+        if (i >= photoTokens.length) {
+          btn.disabled = false;
+          btn.innerHTML = origHTML;
+          return;
         }
-      } catch(e) {
-        showError('Could not reach the server. Check your connection and try again.');
-      } finally {
-        btn.disabled = false;
-        btn.innerHTML = origHTML;
+        var tok = photoTokens[i];
+        var a = document.createElement('a');
+        a.href = '/find/photo/' + tok + '?download=1';
+        a.download = 'photo_' + (i + 1) + '.jpg';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        i++;
+        setTimeout(next, 600);
       }
+      next();
     }
 
     function handlePrimaryBtn() {
@@ -351,8 +368,15 @@
       var lb = document.getElementById('photoLightbox');
       var img = document.getElementById('lightboxImg');
       var link = document.getElementById('lightboxLink');
+      var dlLink = document.getElementById('lightboxDownload');
       img.src = thumbUrl;
-      link.href = driveUrl;
+      link.href = driveUrl || '#';
+      // Build a download link for the full-res photo via the token route.
+      var tok = thumbUrl.replace(/^\/find\/photo\//, '');
+      if (dlLink && tok) {
+        dlLink.href = '/find/photo/' + tok + '?download=1';
+        dlLink.download = 'photo.jpg';
+      }
       lb.hidden = false;
       document.body.style.overflow = 'hidden';
     }
@@ -371,6 +395,7 @@
       <img id="lightboxImg" src="" alt="Your photo">
       <div class="photo-lightbox-actions">
         <a id="lightboxLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small">Open in Drive</a>
+        <a id="lightboxDownload" href="#" class="btn btn-small" download>Download</a>
       </div>
     </div>
   </div>
