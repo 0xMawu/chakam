@@ -31,6 +31,25 @@ CREATE TABLE IF NOT EXISTS photos (
     FOREIGN KEY (folder_id) REFERENCES folders(id)
 );
 
+-- Per-account Google identity and attributed audit log.
+-- Defined before clusters so the FK reference resolves on fresh DBs.
+CREATE TABLE IF NOT EXISTS admin_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    google_sub TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL,
+    display_name TEXT,
+    last_track TEXT DEFAULT 'church',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS clusters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    centroid_embedding BLOB,
+    face_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    -- admin_account_id added by _run_migrations for existing DBs
+);
+
 CREATE TABLE IF NOT EXISTS faces (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     photo_id INTEGER NOT NULL,
@@ -41,19 +60,8 @@ CREATE TABLE IF NOT EXISTS faces (
     FOREIGN KEY (cluster_id) REFERENCES clusters(id)
 );
 
-CREATE TABLE IF NOT EXISTS clusters (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    centroid_embedding BLOB,
-    face_count INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    admin_account_id INTEGER REFERENCES admin_accounts(id)
-);
-
 -- Who did what, for accountability once more than one admin touches
--- cluster corrections/folder management. `actor` is currently always
--- "admin" (single shared password, see app/auth.py) but the column
--- exists now so multi-admin auth can populate a real username later
--- without an audit_log migration.
+-- cluster corrections/folder management.
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -75,17 +83,6 @@ CREATE TABLE IF NOT EXISTS watcher_state (
     value TEXT NOT NULL
 );
 
--- Phase event-photo-flow-with-oauth: per-account Google identity and
--- attributed audit log.
-CREATE TABLE IF NOT EXISTS admin_accounts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    google_sub TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL,
-    display_name TEXT,
-    last_track TEXT DEFAULT 'church',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
 -- Event programs: named collections of uploaded photos, each with an
 -- active/inactive status gate and a denormalised photo_count for fast
 -- listing without a JOIN.
@@ -100,7 +97,6 @@ CREATE TABLE IF NOT EXISTS programs (
 
 CREATE INDEX IF NOT EXISTS idx_programs_status ON programs(status);
 CREATE INDEX IF NOT EXISTS idx_programs_created_at ON programs(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_clusters_admin_account_id ON clusters(admin_account_id);
 """
 
 
