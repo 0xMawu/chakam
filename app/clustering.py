@@ -95,17 +95,21 @@ CLUSTER_EPS = float(os.environ.get("CLUSTER_EPS", "0.9"))
 CLUSTER_MIN_SAMPLES = int(os.environ.get("CLUSTER_MIN_SAMPLES", "2"))
 
 
-def run_clustering() -> dict:
+def run_clustering(admin_account_id: int | None = None) -> dict:
     """
     Re-cluster every face in the library. Returns a small summary dict
     (useful for the admin UI / logs): counts of faces, clusters formed,
     and faces left unclustered (DBSCAN "noise" — usually a face that only
     appears once so far, or one too dissimilar from everything else).
+
+    When admin_account_id is supplied, only that admin's faces are
+    (re)clustered and only their existing clusters are cleared first —
+    other admins' clusters and face assignments are left untouched.
     """
-    face_rows = database.all_faces_with_embeddings()
+    face_rows = database.all_faces_with_embeddings(admin_account_id=admin_account_id)
 
     if not face_rows:
-        _clear_all_clusters()
+        _clear_all_clusters(admin_account_id=admin_account_id)
         return {"faces": 0, "clusters": 0, "unclustered": 0}
 
     face_ids = [row["id"] for row in face_rows]
@@ -115,7 +119,7 @@ def run_clustering() -> dict:
         embeddings
     )
 
-    _clear_all_clusters()
+    _clear_all_clusters(admin_account_id=admin_account_id)
 
     unclustered = 0
     cluster_count = 0
@@ -134,7 +138,11 @@ def run_clustering() -> dict:
             continue
 
         centroid = member_embeddings.mean(axis=0)
-        cluster_id = database.create_cluster(embedding_to_blob(centroid), face_count=len(member_face_ids))
+        cluster_id = database.create_cluster(
+            embedding_to_blob(centroid),
+            face_count=len(member_face_ids),
+            admin_account_id=admin_account_id,
+        )
         for face_id in member_face_ids:
             database.assign_face_cluster(face_id, cluster_id)
         cluster_count += 1
@@ -168,7 +176,7 @@ def recompute_cluster_centroid(cluster_id: int) -> None:
     database.update_cluster_centroid(cluster_id, embedding_to_blob(centroid), face_count=len(rows))
 
 
-def assign_new_faces_incrementally(face_ids: list[int]) -> dict:
+def assign_new_faces_incrementally(face_ids: list[int], admin_account_id: int | None = None) -> dict:
     """
     Phase 7 §8.2 fast path: cluster only the faces a single ingestion
     batch just added, instead of re-running DBSCAN over the whole
@@ -209,7 +217,7 @@ def assign_new_faces_incrementally(face_ids: list[int]) -> dict:
             "centroid": blob_to_embedding(row["centroid_embedding"]),
             "face_count": row["face_count"],
         }
-        for row in database.list_clusters_with_centroid_and_count()
+        for row in database.list_clusters_with_centroid_and_count(admin_account_id=admin_account_id)
     ]
 
     batch_face_id_set = set(face_ids)
@@ -260,7 +268,9 @@ def assign_new_faces_incrementally(face_ids: list[int]) -> dict:
         if best_partner_idx is not None and best_partner_distance <= CLUSTER_EPS:
             partner = unclustered_pool.pop(best_partner_idx)
             centroid = (embedding + partner["embedding"]) / 2
-            cluster_id = database.create_cluster(embedding_to_blob(centroid), face_count=2)
+            cluster_id = database.create_cluster(
+                embedding_to_blob(centroid), face_count=2, admin_account_id=admin_account_id
+            )
             database.assign_face_cluster(face_id, cluster_id)
             database.assign_face_cluster(partner["face_id"], cluster_id)
             cluster_pool.append({"id": cluster_id, "centroid": centroid, "face_count": 2})
@@ -284,12 +294,15 @@ def assign_new_faces_incrementally(face_ids: list[int]) -> dict:
     }
 
 
-def _clear_all_clusters() -> None:
+def _clear_all_clusters(admin_account_id: int | None = None) -> None:
     """Drop every existing cluster row so a run with fewer clusters than
     last time doesn't leave orphaned centroid rows behind. Faces'
     cluster_id must be nulled first: it's a foreign key into clusters,
     so deleting a still-referenced cluster row would violate the
-    constraint under PRAGMA foreign_keys=ON."""
-    database.clear_all_face_cluster_assignments()
-    for cluster_id in database.list_cluster_ids():
+    constraint under PRAGMA foreign_keys=ON.
+
+    When admin_account_id is supplied, only that admin's clusters are
+    dropped, leaving other tenants' data untouched."""
+    database.clear_all_face_cluster_assignments(admin_account_id=admin_account_id)
+    for cluster_id in database.list_cluster_ids(admin_account_id=admin_account_id):
         database.delete_cluster(cluster_id)

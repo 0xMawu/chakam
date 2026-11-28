@@ -285,6 +285,41 @@ async def admin_track_post(request: Request):
 # Admin folder intake
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Resource ownership helpers (multi-tenancy)
+# ---------------------------------------------------------------------------
+
+def _get_folder_or_404(folder_id: int, admin_id: int):
+    """Folder row only when it exists AND belongs to admin_id; None
+    otherwise (not-found and not-yours are indistinguishable on
+    purpose — routes return 404 either way so other admins' resource
+    ids can't be enumerated)."""
+    folder = database.get_folder(folder_id)
+    if folder is None or folder["admin_account_id"] != admin_id:
+        return None
+    return folder
+
+
+def _get_program_or_404(program_id: int, admin_id: int):
+    """Program row only when it exists AND belongs to admin_id; None
+    otherwise, same 404-on-both contract as _get_folder_or_404."""
+    program = database.get_program(program_id)
+    if program is None or program["admin_account_id"] != admin_id:
+        return None
+    return program
+
+
+def _admin_programs(admin_id: int) -> list[dict]:
+    """Every program (any status) owned by one admin, newest first —
+    the tenant-scoped list for the admin events dashboard."""
+    with database.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM programs WHERE admin_account_id = ? ORDER BY created_at DESC",
+            (admin_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_home(request: Request):
     return RedirectResponse(url="/admin/church", status_code=302)
@@ -301,7 +336,7 @@ def admin_church(request: Request):
         {
             "request": request,
             "folders": folders,
-            "cluster_count": database.count_clusters(),
+            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
             "error": None,
             "success": None,
         },
@@ -342,7 +377,7 @@ def submit_folder(request: Request, drive_link: str = Form(...), label: str = Fo
         {
             "request": request,
             "folders": folders,
-            "cluster_count": database.count_clusters(),
+            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
             "error": error,
             "success": success,
         },
@@ -362,7 +397,7 @@ def process_folder(request: Request, folder_id: int):
     error = None
     success = None
 
-    folder = database.get_folder(folder_id)
+    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
     if folder is None:
         error = "That folder no longer exists."
     elif folder["status"] == "processing":
@@ -394,7 +429,7 @@ def process_folder(request: Request, folder_id: int):
         {
             "request": request,
             "folders": folders,
-            "cluster_count": database.count_clusters(),
+            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
             "error": error,
             "success": success,
         },
@@ -406,6 +441,8 @@ def pause_folder(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
+    if _get_folder_or_404(folder_id, auth.get_admin_id(request)) is None:
+        return JSONResponse({"error": "Not found."}, status_code=404)
     if not ingest_queue.is_active(folder_id):
         return JSONResponse({"error": "That folder isn't currently processing."}, status_code=400)
     ingest_queue.request_pause(folder_id)
@@ -418,6 +455,8 @@ def resume_folder(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
+    if _get_folder_or_404(folder_id, auth.get_admin_id(request)) is None:
+        return JSONResponse({"error": "Not found."}, status_code=404)
     if not ingest_queue.is_active(folder_id):
         return JSONResponse({"error": "That folder isn't currently processing."}, status_code=400)
     database.update_folder_status(folder_id, "processing")
@@ -430,6 +469,8 @@ def stop_folder(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
+    if _get_folder_or_404(folder_id, auth.get_admin_id(request)) is None:
+        return JSONResponse({"error": "Not found."}, status_code=404)
     if not ingest_queue.is_active(folder_id):
         return JSONResponse({"error": "That folder isn't currently processing."}, status_code=400)
     # request_stop also wakes a currently-paused run so it notices the
@@ -446,7 +487,7 @@ def folder_status(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    folder = database.get_folder(folder_id)
+    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
     if folder is None:
         return JSONResponse({"error": "Not found"}, status_code=404)
     return JSONResponse(
@@ -467,7 +508,7 @@ def delete_folder(request: Request, folder_id: int):
     error = None
     success = None
 
-    folder = database.get_folder(folder_id)
+    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
     if folder is None:
         error = "That folder no longer exists."
     elif ingest_queue.is_active(folder_id) or folder["status"] in ("processing", "paused"):
@@ -491,7 +532,7 @@ def delete_folder(request: Request, folder_id: int):
         {
             "request": request,
             "folders": folders,
-            "cluster_count": database.count_clusters(),
+            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
             "error": error,
             "success": success,
         },
@@ -586,7 +627,7 @@ def admin_clusters(request: Request):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    folders = database.list_clusters_grouped_by_folder()
+    folders = database.list_clusters_grouped_by_folder(admin_account_id=auth.get_admin_id(request))
     # Move-dropdown options are derived from the exact same per-folder
     # "Person #" numbers shown on the cards above, so the dropdown never
     # shows a number that disagrees with what the admin is looking at.
@@ -644,14 +685,17 @@ async def admin_group_faces(request: Request):
     except (TypeError, ValueError):
         return JSONResponse({"error": "face_ids must be integers."}, status_code=400)
 
+    admin_id = auth.get_admin_id(request)
     old_cluster_ids = set()
     for face_id in face_ids:
-        face = database.get_face_with_photo(face_id)
+        # Ownership check: a face not owned by this admin is
+        # indistinguishable from a missing one (404, no enumeration).
+        face = database.get_face_with_photo(face_id, admin_account_id=admin_id)
         if face is None:
             return JSONResponse({"error": f"Face {face_id} not found."}, status_code=404)
         old_cluster_ids.add(database.get_face_cluster(face_id))
 
-    new_cluster_id = database.create_cluster_from_faces(face_ids)
+    new_cluster_id = database.create_cluster_from_faces(face_ids, admin_account_id=admin_id)
     clustering.recompute_cluster_centroid(new_cluster_id)
 
     for old_id in old_cluster_ids:
@@ -700,11 +744,11 @@ async def admin_set_face_cluster(request: Request, face_id: int):
         except (TypeError, ValueError):
             return JSONResponse({"error": "cluster_id must be an integer or null."}, status_code=400)
 
-    face = database.get_face_with_photo(face_id)
+    face = database.get_face_with_photo(face_id, admin_account_id=auth.get_admin_id(request))
     if face is None:
         return JSONResponse({"error": "Face not found."}, status_code=404)
 
-    if target_cluster_id is not None and not database.cluster_exists(target_cluster_id):
+    if target_cluster_id is not None and not database.cluster_exists(target_cluster_id, admin_account_id=auth.get_admin_id(request)):
         return JSONResponse({"error": "Target cluster not found."}, status_code=400)
 
     old_cluster_id = database.get_face_cluster(face_id)
@@ -733,7 +777,13 @@ def admin_cluster_faces(request: Request, cluster_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    faces = database.list_faces_for_cluster(cluster_id)
+    admin_id = auth.get_admin_id(request)
+    faces = database.list_faces_for_cluster(cluster_id, admin_account_id=admin_id)
+    # list_faces_for_cluster returns [] on ownership mismatch; treat
+    # a missing/unowned cluster as 404 so other admins' ids can't be
+    # confirmed to exist.
+    if not faces and not database.cluster_exists(cluster_id, admin_account_id=admin_id):
+        return JSONResponse({"error": "Not found."}, status_code=404)
     return JSONResponse({"faces": faces})
 
 
@@ -746,7 +796,7 @@ def admin_unclustered_face(request: Request, face_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    face = database.get_face_with_photo(face_id)
+    face = database.get_face_with_photo(face_id, admin_account_id=auth.get_admin_id(request))
     if face is None:
         return JSONResponse({"faces": []}, status_code=404)
     return JSONResponse(
@@ -810,8 +860,9 @@ def admin_face_thumbnail(request: Request, face_id: int):
     from app.drive_client import download_image_bytes
     from app.face_processing import MAX_DETECTION_DIMENSION
 
-    face = database.get_face_with_photo(face_id)
+    face = database.get_face_with_photo(face_id, admin_account_id=auth.get_admin_id(request))
     if face is None or not face["bounding_box"]:
+        # 404 for both missing and not-owned-by-this-admin faces.
         return Response(status_code=404)
 
     try:
@@ -937,7 +988,7 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
 # No auth per spec Section 4 ("no auth for the member-facing selfie flow").
 
 @app.get("/find/photo/{token}")
-def find_photo(token: str, download: int = 0):
+def find_photo(token: str, download: int = 0, filename: str = ""):
     """
     Phase 6: the public, token-gated counterpart to /admin/photo/{id}.
     Serves a photo for the member-facing gallery, but only for a token
@@ -949,7 +1000,8 @@ def find_photo(token: str, download: int = 0):
     When download=0 (default): returns a 300px thumbnail for fast gallery
     rendering.
     When download=1: returns the full-resolution original so the saved file
-    is not a thumbnail.
+    is not a thumbnail. The optional ``filename`` query param sets the
+    Content-Disposition filename so the browser saves it with the right name.
     """
     photo_ref = tokens.verify_photo_token(token)
     if photo_ref is None:
@@ -959,6 +1011,12 @@ def find_photo(token: str, download: int = 0):
     file_id = photo_ref["file_id"]
 
     if download:
+        # Sanitise the caller-supplied filename; fall back to token prefix.
+        import re as _re
+        safe_filename = _re.sub(r'[^\w\-.]', '_', filename).strip('_') if filename else ""
+        if not safe_filename or not safe_filename.endswith('.jpg'):
+            safe_filename = f"photo_{token[:8]}.jpg"
+
         # Full-resolution download — bypass the thumbnail cache entirely.
         try:
             if src == "program":
@@ -977,7 +1035,7 @@ def find_photo(token: str, download: int = 0):
             media_type="image/jpeg",
             headers={
                 "Cache-Control": "private, no-store",
-                "Content-Disposition": f'attachment; filename="photo_{token[:8]}.jpg"',
+                "Content-Disposition": f'attachment; filename="{safe_filename}"',
             },
         )
 
@@ -1432,12 +1490,8 @@ def admin_events_dashboard(request: Request):
     if redirect:
         return redirect
     programs = database.get_active_programs()
-    # Also fetch inactive programs so the admin can see everything.
-    with database.get_connection() as conn:
-        all_programs = conn.execute(
-            "SELECT * FROM programs ORDER BY created_at DESC"
-        ).fetchall()
-        all_programs = [dict(r) for r in all_programs]
+    # Also fetch this admin's programs (active and inactive).
+    all_programs = _admin_programs(auth.get_admin_id(request))
     return templates.TemplateResponse(
         "admin_events.html",
         {
@@ -1459,7 +1513,7 @@ def new_program_form(request: Request):
         "admin_events.html",
         {
             "request": request,
-            "programs": [dict(r) for r in database.get_active_programs()],
+            "programs": _admin_programs(auth.get_admin_id(request)),
             "show_new_form": True,
             "error": None,
             "success": None,
@@ -1477,15 +1531,11 @@ async def create_program(request: Request):
     form = await request.form()
     name = (form.get("name") or "").strip()
     if not name:
-        with database.get_connection() as conn:
-            all_programs = [dict(r) for r in conn.execute(
-                "SELECT * FROM programs ORDER BY created_at DESC"
-            ).fetchall()]
         return templates.TemplateResponse(
             "admin_events.html",
             {
                 "request": request,
-                "programs": all_programs,
+                "programs": _admin_programs(admin_id),
                 "show_new_form": True,
                 "error": "Program name is required.",
                 "success": None,
@@ -1508,7 +1558,7 @@ def program_detail(request: Request, program_id: int):
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
-    program = database.get_program(program_id)
+    program = _get_program_or_404(program_id, auth.get_admin_id(request))
     if program is None:
         return Response(status_code=404)
     flash_error = request.session.pop(f"program_{program_id}_error", None)
@@ -1531,7 +1581,7 @@ def toggle_program_status(request: Request, program_id: int):
     if redirect:
         return redirect
     admin_id = auth.get_admin_id(request)
-    program = database.get_program(program_id)
+    program = _get_program_or_404(program_id, admin_id)
     if program is None:
         return Response(status_code=404)
     new_status = "inactive" if program["status"] == "active" else "active"
@@ -1550,7 +1600,7 @@ def delete_program(request: Request, program_id: int):
     redirect = auth.require_admin(request)
     if redirect: return redirect
     admin_id = auth.get_admin_id(request)
-    program = database.get_program(program_id)
+    program = _get_program_or_404(program_id, admin_id)
     if program is None: return Response(status_code=404)
     import shutil
     upload_dir = UPLOAD_CACHE_DIR / f"programs/{program_id}"
@@ -1580,7 +1630,7 @@ async def upload_photos(request: Request, program_id: int):
         return redirect
     admin_id = auth.get_admin_id(request)
 
-    program = database.get_program(program_id)
+    program = _get_program_or_404(program_id, admin_id)
     if program is None:
         return Response(status_code=404)
 
@@ -1688,7 +1738,7 @@ def recluster(request: Request):
     error = None
     success = None
     try:
-        summary = clustering.run_clustering()
+        summary = clustering.run_clustering(admin_account_id=auth.get_admin_id(request))
         database.insert_audit_log_v2(
             action="recluster_all",
             detail=f"{summary['faces']} faces \u2192 {summary['clusters']} clusters, {summary['unclustered']} unclustered",
@@ -1708,7 +1758,7 @@ def recluster(request: Request):
         {
             "request": request,
             "folders": folders,
-            "cluster_count": database.count_clusters(),
+            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
             "error": error,
             "success": success,
         },

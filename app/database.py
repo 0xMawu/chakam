@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS clusters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     centroid_embedding BLOB,
     face_count INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    admin_account_id INTEGER REFERENCES admin_accounts(id)
 );
 
 -- Who did what, for accountability once more than one admin touches
@@ -99,6 +100,7 @@ CREATE TABLE IF NOT EXISTS programs (
 
 CREATE INDEX IF NOT EXISTS idx_programs_status ON programs(status);
 CREATE INDEX IF NOT EXISTS idx_programs_created_at ON programs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_clusters_admin_account_id ON clusters(admin_account_id);
 """
 
 
@@ -215,6 +217,25 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE folders ADD COLUMN admin_account_id INTEGER REFERENCES admin_accounts(id)")
         except Exception:
             pass
+
+    # Multi-tenancy: clusters need an owning admin so one admin's
+    # recluster/full pipeline can never touch another admin's clusters.
+    # Existing rows get NULL (legacy/shared), which every scoped query
+    # below excludes; they're only visible/managed via a full re-run by
+    # the admin who owns the faces, at which point they're rebuilt with
+    # a real owner.
+    cluster_cols = {row["name"] for row in conn.execute("PRAGMA table_info(clusters)").fetchall()}
+    if "admin_account_id" not in cluster_cols:
+        try:
+            conn.execute(
+                "ALTER TABLE clusters ADD COLUMN admin_account_id INTEGER "
+                "REFERENCES admin_accounts(id)"
+            )
+        except sqlite3.OperationalError:
+            pass
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_clusters_admin_account_id ON clusters(admin_account_id)"
+    )
 
     conn.commit()
 
@@ -419,19 +440,37 @@ def count_faces_for_folder(folder_id: int) -> int:
 # Clustering (Phase 3)
 # ---------------------------------------------------------------------------
 
-def all_faces_with_embeddings() -> list[sqlite3.Row]:
-    """Every face row, for (re)clustering across the whole library."""
+def all_faces_with_embeddings(admin_account_id: int | None = None) -> list[sqlite3.Row]:
+    """Every face row, for (re)clustering across the whole library.
+
+    With admin_account_id supplied, only faces whose photo belongs to
+    that admin — via its Drive folder (folders.admin_account_id) or its
+    event program (programs.admin_account_id) — are returned, so one
+    admin's "Recluster all faces" only ever rewrites their own tenants'
+    data. Without it (legacy/internal callers), every face is returned."""
     with get_connection() as conn:
+        if admin_account_id is None:
+            return conn.execute(
+                "SELECT id, photo_id, embedding, cluster_id FROM faces"
+            ).fetchall()
         return conn.execute(
-            "SELECT id, photo_id, embedding, cluster_id FROM faces"
+            """
+            SELECT fc.id, fc.photo_id, fc.embedding, fc.cluster_id
+            FROM faces fc
+            JOIN photos p ON p.id = fc.photo_id
+            LEFT JOIN folders f ON f.id = p.folder_id
+            LEFT JOIN programs pr ON pr.id = p.program_id
+            WHERE f.admin_account_id = ? OR pr.admin_account_id = ?
+            """,
+            (admin_account_id, admin_account_id),
         ).fetchall()
 
 
-def create_cluster(centroid_embedding: bytes, face_count: int = 0) -> int:
+def create_cluster(centroid_embedding: bytes, face_count: int = 0, admin_account_id: int | None = None) -> int:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO clusters (centroid_embedding, face_count) VALUES (?, ?)",
-            (centroid_embedding, face_count),
+            "INSERT INTO clusters (centroid_embedding, face_count, admin_account_id) VALUES (?, ?, ?)",
+            (centroid_embedding, face_count, admin_account_id),
         )
         conn.commit()
         return cur.lastrowid
@@ -462,18 +501,40 @@ def delete_cluster(cluster_id: int) -> None:
         conn.commit()
 
 
-def clear_all_face_cluster_assignments() -> None:
+def clear_all_face_cluster_assignments(admin_account_id: int | None = None) -> None:
     """Null out every face's cluster_id. Must be called before deleting
     cluster rows (faces.cluster_id has a foreign key to clusters.id, so
-    deleting a still-referenced cluster raises under PRAGMA foreign_keys=ON)."""
+    deleting a still-referenced cluster raises under PRAGMA foreign_keys=ON).
+
+    When admin_account_id is supplied (scoped recluster), only faces
+    currently assigned to that admin's own clusters are nulled — other
+    admins' clusters and face assignments are left untouched. NULL-owner
+    legacy clusters are never cleared by a scoped run."""
     with get_connection() as conn:
-        conn.execute("UPDATE faces SET cluster_id = NULL")
+        if admin_account_id is None:
+            conn.execute("UPDATE faces SET cluster_id = NULL")
+        else:
+            conn.execute(
+                """
+                UPDATE faces SET cluster_id = NULL
+                WHERE cluster_id IN (
+                    SELECT id FROM clusters WHERE admin_account_id = ?
+                )
+                """,
+                (admin_account_id,),
+            )
         conn.commit()
 
 
-def list_cluster_ids() -> list[int]:
+def list_cluster_ids(admin_account_id: int | None = None) -> list[int]:
     with get_connection() as conn:
-        rows = conn.execute("SELECT id FROM clusters").fetchall()
+        if admin_account_id is None:
+            rows = conn.execute("SELECT id FROM clusters").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id FROM clusters WHERE admin_account_id = ?",
+                (admin_account_id,),
+            ).fetchall()
         return [r["id"] for r in rows]
 
 
@@ -538,11 +599,21 @@ def get_face_cluster(face_id: int) -> int | None:
         return row["cluster_id"] if row else None
 
 
-def cluster_exists(cluster_id: int) -> bool:
+def cluster_exists(cluster_id: int, admin_account_id: int | None = None) -> bool:
+    """Whether a cluster row exists. When admin_account_id is supplied,
+    the cluster must also be owned by that admin — used by the
+    move-face endpoint to reject moves into another admin's cluster
+    without revealing it exists (caller turns False into a 404)."""
     with get_connection() as conn:
-        row = conn.execute(
-            "SELECT 1 FROM clusters WHERE id = ?", (cluster_id,)
-        ).fetchone()
+        if admin_account_id is None:
+            row = conn.execute(
+                "SELECT 1 FROM clusters WHERE id = ?", (cluster_id,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT 1 FROM clusters WHERE id = ? AND admin_account_id = ?",
+                (cluster_id, admin_account_id),
+            ).fetchone()
         return row is not None
 
 
@@ -564,9 +635,15 @@ def get_cluster_centroid(cluster_id: int) -> bytes | None:
         return row["centroid_embedding"] if row else None
 
 
-def count_clusters() -> int:
+def count_clusters(admin_account_id: int | None = None) -> int:
     with get_connection() as conn:
-        row = conn.execute("SELECT COUNT(*) AS n FROM clusters").fetchone()
+        if admin_account_id is None:
+            row = conn.execute("SELECT COUNT(*) AS n FROM clusters").fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM clusters WHERE admin_account_id = ?",
+                (admin_account_id,),
+            ).fetchone()
         return row["n"]
 
 
@@ -613,15 +690,25 @@ def all_faces_with_photo_info(program_id: int | None = None) -> list[sqlite3.Row
             ).fetchall()
 
 
-def list_clusters_with_centroid_and_count() -> list[sqlite3.Row]:
+def list_clusters_with_centroid_and_count(admin_account_id: int | None = None) -> list[sqlite3.Row]:
     """Every cluster with a centroid plus its current face_count, for the
     incremental clustering nearest-centroid fast path (Phase 7 §8.2) —
     the count is needed to do a streaming mean update without re-reading
-    every member on each new face."""
+    every member on each new face.
+
+    When admin_account_id is supplied, only that admin's clusters are
+    candidates, so incremental clustering never attaches one tenant's
+    new faces to another tenant's person-cluster."""
     with get_connection() as conn:
+        if admin_account_id is None:
+            return conn.execute(
+                "SELECT id, centroid_embedding, face_count FROM clusters "
+                "WHERE centroid_embedding IS NOT NULL"
+            ).fetchall()
         return conn.execute(
             "SELECT id, centroid_embedding, face_count FROM clusters "
-            "WHERE centroid_embedding IS NOT NULL"
+            "WHERE centroid_embedding IS NOT NULL AND admin_account_id = ?",
+            (admin_account_id,),
         ).fetchall()
 
 
@@ -652,11 +739,22 @@ def list_clusters_with_centroid() -> list[sqlite3.Row]:
         ).fetchall()
 
 
-def get_photos_for_cluster(cluster_id: int) -> list[sqlite3.Row]:
+def get_photos_for_cluster(cluster_id: int, admin_account_id: int | None = None) -> list[sqlite3.Row]:
     """Distinct photos (drive_file_id + originating folder label) that have
     at least one face assigned to this cluster. A person can appear more
-    than once in the same photo (rare, but possible), hence DISTINCT."""
+    than once in the same photo (rare, but possible), hence DISTINCT.
+
+    When admin_account_id is supplied, the cluster must be owned by that
+    admin; an empty list is returned otherwise (ownership failure, caller
+    turns it into a 404)."""
     with get_connection() as conn:
+        if admin_account_id is not None:
+            owner = conn.execute(
+                "SELECT admin_account_id FROM clusters WHERE id = ?",
+                (cluster_id,),
+            ).fetchone()
+            if owner is None or owner["admin_account_id"] != admin_account_id:
+                return []
         return conn.execute(
             """
             SELECT DISTINCT p.drive_file_id, p.id AS photo_id, f.label AS folder_label
@@ -670,7 +768,7 @@ def get_photos_for_cluster(cluster_id: int) -> list[sqlite3.Row]:
         ).fetchall()
 
 
-def list_clusters_summary() -> list[dict]:
+def list_clusters_summary(admin_account_id: int | None = None) -> list[dict]:
     """
     For the admin cluster viewer: every cluster, how many distinct photos
     and faces it has, and one representative face (face id + drive_file_id
@@ -679,6 +777,9 @@ def list_clusters_summary() -> list[dict]:
     (see list_faces_for_cluster) only when that card is expanded, rather
     than loading every member's thumbnail up front for every cluster.
 
+    When admin_account_id is supplied, only clusters owned by that admin
+    are returned.
+
     The representative is per-face, not per-distinct-photo: a cluster's
     identity is "these individual faces look alike," and a whole-photo
     thumbnail can't show that when a photo has multiple people in it —
@@ -686,9 +787,15 @@ def list_clusters_summary() -> list[dict]:
     makes the same-person claim actually checkable.
     """
     with get_connection() as conn:
-        cluster_rows = conn.execute(
-            "SELECT id FROM clusters ORDER BY id"
-        ).fetchall()
+        if admin_account_id is None:
+            cluster_rows = conn.execute(
+                "SELECT id FROM clusters ORDER BY id"
+            ).fetchall()
+        else:
+            cluster_rows = conn.execute(
+                "SELECT id FROM clusters WHERE admin_account_id = ? ORDER BY id",
+                (admin_account_id,),
+            ).fetchall()
 
         summaries = []
         for row in cluster_rows:
@@ -728,7 +835,7 @@ def list_clusters_summary() -> list[dict]:
         return summaries
 
 
-def list_clusters_grouped_by_folder() -> list[dict]:
+def list_clusters_grouped_by_folder(admin_account_id: int | None = None) -> list[dict]:
     """
     For the admin cluster viewer. Rather than one flat list of clusters
     numbered by their (continuously incrementing, never-reused) database
@@ -736,6 +843,9 @@ def list_clusters_grouped_by_folder() -> list[dict]:
     is meaningless to an admin — this groups every face-group by the
     folder(s) it actually has faces in, and numbers them 1, 2, 3... *within
     each folder*, restarting for every folder.
+
+    When admin_account_id is supplied, only folders (and their clusters)
+    belonging to that admin are returned.
 
     A folder's "Person #" numbering is a single sequence covering BOTH
     real multi-face clusters and still-unclustered ("missed match")
@@ -748,15 +858,32 @@ def list_clusters_grouped_by_folder() -> list[dict]:
     elsewhere too, so that isn't mistaken for the cluster's whole size.
     """
     with get_connection() as conn:
-        folders = conn.execute(
-            "SELECT id, label FROM folders ORDER BY date_added DESC"
-        ).fetchall()
+        if admin_account_id is None:
+            folders = conn.execute(
+                "SELECT id, label FROM folders ORDER BY date_added DESC"
+            ).fetchall()
+        else:
+            folders = conn.execute(
+                "SELECT id, label FROM folders WHERE admin_account_id = ? ORDER BY date_added DESC",
+                (admin_account_id,),
+            ).fetchall()
 
         result = []
         for folder in folders:
             folder_id = folder["id"]
 
             cluster_rows = conn.execute(
+                """
+                SELECT fc.cluster_id AS cluster_id, MIN(fc.id) AS first_face_id
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN clusters c ON c.id = fc.cluster_id
+                WHERE p.folder_id = ? AND fc.cluster_id IS NOT NULL
+                  AND (c.admin_account_id IS NULL OR c.admin_account_id = ?)
+                GROUP BY fc.cluster_id
+                """,
+                (folder_id, admin_account_id),
+            ).fetchall() if admin_account_id is not None else conn.execute(
                 """
                 SELECT fc.cluster_id AS cluster_id, MIN(fc.id) AS first_face_id
                 FROM faces fc
@@ -853,7 +980,7 @@ def list_clusters_grouped_by_folder() -> list[dict]:
         return result
 
 
-def create_cluster_from_faces(face_ids: list[int]) -> int:
+def create_cluster_from_faces(face_ids: list[int], admin_account_id: int | None = None) -> int:
     """Create a brand-new cluster containing exactly the given faces, for
     the admin "group these into one person" action (mainly for pulling
     several 'not yet matched' faces together once they're visibly the
@@ -861,18 +988,30 @@ def create_cluster_from_faces(face_ids: list[int]) -> int:
     Centroid is left NULL here; the caller recomputes it from the actual
     member embeddings (clustering.recompute_cluster_centroid) right
     after, same as a normal DBSCAN-formed cluster."""
-    cluster_id = create_cluster(None)
+    cluster_id = create_cluster(None, admin_account_id=admin_account_id)
     for face_id in face_ids:
         assign_face_cluster(face_id, cluster_id)
     return cluster_id
 
 
-def list_faces_for_cluster(cluster_id: int) -> list[dict]:
+def list_faces_for_cluster(cluster_id: int, admin_account_id: int | None = None) -> list[dict]:
     """Every face in one cluster (no limit), for the admin cluster viewer's
     expand-on-click lightbox — fetched only when a card is actually
     opened, so the initial page load stays light regardless of cluster
-    size."""
+    size.
+
+    When admin_account_id is supplied, an empty list is returned unless
+    the cluster is owned by that admin (resource-level authorization:
+    the caller turns that into a 404 rather than revealing another
+    admin's cluster contents)."""
     with get_connection() as conn:
+        if admin_account_id is not None:
+            owner = conn.execute(
+                "SELECT admin_account_id FROM clusters WHERE id = ?",
+                (cluster_id,),
+            ).fetchone()
+            if owner is None or owner["admin_account_id"] != admin_account_id:
+                return []
         rows = conn.execute(
             """
             SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
@@ -887,25 +1026,42 @@ def list_faces_for_cluster(cluster_id: int) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def list_unclustered_faces(limit: int = 200) -> list[dict]:
+def list_unclustered_faces(limit: int = 200, admin_account_id: int | None = None) -> list[dict]:
     """Every face DBSCAN left as "noise" (cluster_id IS NULL), each shown
     on the admin cluster viewer as its own single-photo card — most
     commonly a person who only appears in one photo so far (DBSCAN can't
     form a cluster of one given min_samples=2), which is expected and not
-    an error, but still worth being able to see rather than just a count."""
+    an error, but still worth being able to see rather than just a count.
+
+    When admin_account_id is supplied, only faces from that admin's
+    folders are returned."""
     with get_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
-            FROM faces fc
-            JOIN photos p ON p.id = fc.photo_id
-            JOIN folders f ON f.id = p.folder_id
-            WHERE fc.cluster_id IS NULL
-            ORDER BY fc.id
-            LIMIT ?
-            """,
-            (limit,),
-        ).fetchall()
+        if admin_account_id is None:
+            rows = conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN folders f ON f.id = p.folder_id
+                WHERE fc.cluster_id IS NULL
+                ORDER BY fc.id
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN folders f ON f.id = p.folder_id
+                WHERE fc.cluster_id IS NULL AND f.admin_account_id = ?
+                ORDER BY fc.id
+                LIMIT ?
+                """,
+                (admin_account_id, limit),
+            ).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -947,20 +1103,39 @@ def count_unclustered_faces() -> int:
         return row["n"]
 
 
-def get_face_with_photo(face_id: int) -> sqlite3.Row | None:
+def get_face_with_photo(face_id: int, admin_account_id: int | None = None) -> sqlite3.Row | None:
     """One face's bounding_box plus its photo's drive_file_id and folder
     label, for cropping a face-only thumbnail (see main.admin_face_thumbnail)
-    and for the unclustered-face lightbox endpoint."""
+    and for the unclustered-face lightbox endpoint.
+
+    When admin_account_id is supplied, None is returned unless the face
+    belongs to a photo in that admin's folder or program — resource-level
+    authorization for every face-id-taking route."""
     with get_connection() as conn:
+        if admin_account_id is None:
+            return conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN folders f ON f.id = p.folder_id
+                WHERE fc.id = ?
+                """,
+                (face_id,),
+            ).fetchone()
+        # Check ownership via the Drive folder OR via an event program.
         return conn.execute(
             """
-            SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
+            SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id,
+                   COALESCE(f.label, pr.name) AS folder_label
             FROM faces fc
             JOIN photos p ON p.id = fc.photo_id
-            JOIN folders f ON f.id = p.folder_id
+            LEFT JOIN folders f ON f.id = p.folder_id
+            LEFT JOIN programs pr ON pr.id = p.program_id
             WHERE fc.id = ?
+              AND (f.admin_account_id = ? OR pr.admin_account_id = ?)
             """,
-            (face_id,),
+            (face_id, admin_account_id, admin_account_id),
         ).fetchone()
 
 
@@ -1126,7 +1301,7 @@ def insert_audit_log_v2(
             conn.execute(
                 """
                 INSERT INTO audit_log (actor, action, detail, admin_account_id)
-                VALUES (?, ?, ?)
+                VALUES (?, ?, ?, ?)
                 """,
                 (effective_actor, action, detail, admin_account_id),
             )
