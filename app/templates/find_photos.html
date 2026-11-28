@@ -327,8 +327,9 @@
           if (items[idx]) {
             var dlLink = document.createElement('a');
             dlLink.className = 'gallery-download';
-            dlLink.href = '/find/photo/' + tok + '?download=1';
-            dlLink.download = folderPrefix + '_' + (idx + 1) + '.jpg';
+            var fname = folderPrefix + '_' + (idx + 1) + '.jpg';
+            dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
+            dlLink.download = fname;
             dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
             dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
             items[idx].appendChild(dlLink);
@@ -351,9 +352,10 @@
           return;
         }
         var tok = photoTokens[i];
+        var fname = folderPrefix + '_' + (i + 1) + '.jpg';
         var a = document.createElement('a');
-        a.href = '/find/photo/' + tok + '?download=1';
-        a.download = folderPrefix + '_' + (i + 1) + '.jpg';
+        a.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
+        a.download = fname;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -382,8 +384,9 @@
       link.href = driveUrl || '#';
       var tok = thumbUrl.replace(/^\/find\/photo\//, '');
       if (dlLink && tok) {
-        dlLink.href = '/find/photo/' + tok + '?download=1';
-        dlLink.download = _folderPrefix + '_' + ((idx !== undefined ? idx : 0) + 1) + '.jpg';
+        var fname = _folderPrefix + '_' + ((idx !== undefined ? idx : 0) + 1) + '.jpg';
+        dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
+        dlLink.download = fname;
       }
       lb.hidden = false;
       document.body.style.overflow = 'hidden';

@@ -104,8 +104,9 @@
       document.getElementById('lightboxImg').src = photoSrcs[i];
       // Full-res download link for the currently shown photo.
       var tok = photoSrcs[i].replace(/^\/find\/photo\//, '');
-      document.getElementById('lightboxDownload').href = '/find/photo/' + tok + '?download=1';
-      document.getElementById('lightboxDownload').download = folderPrefix + '_' + (i + 1) + '.jpg';
+      var fname = folderPrefix + '_' + (i + 1) + '.jpg';
+      document.getElementById('lightboxDownload').href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
+      document.getElementById('lightboxDownload').download = fname;
     }
     function openLightbox(i) {
       showPhoto(i);
@@ -132,9 +133,10 @@
   function next() {
     if (i >= photoSrcs.length) return;
     var tok = photoSrcs[i].replace(/^\/find\/photo\//, '');
+    var fname = folderPrefix + '_' + (i + 1) + '.jpg';
     var a = document.createElement('a');
-    a.href = '/find/photo/' + tok + '?download=1';
-    a.download = folderPrefix + '_' + (i + 1) + '.jpg';
+    a.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
+    a.download = fname;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

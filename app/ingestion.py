@@ -193,7 +193,12 @@ def process_folder(folder_id: int, control=None) -> None:
 
     if new_face_ids:
         try:
-            clustering.assign_new_faces_incrementally(new_face_ids)
+            # Scoped to the folder's owning admin so this tenant's new
+            # faces can only attach to that admin's clusters (see
+            # clustering.assign_new_faces_incrementally).
+            clustering.assign_new_faces_incrementally(
+                new_face_ids, admin_account_id=folder["admin_account_id"]
+            )
         except Exception:
             # Best-effort: a clustering hiccup shouldn't mark an otherwise
             # successful ingestion run as failed. Worst case these faces
