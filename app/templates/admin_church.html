@@ -221,12 +221,12 @@
         const folderId = btn.dataset.folderId;
         const action = btn.dataset.action;
         if (action === "delete") {
-          if (!confirm(`Delete "${btn.dataset.folderLabel}" and all of its photos/faces? This can't be undone.`)) return;
-          const form = document.createElement("form");
-          form.method = "post";
-          form.action = `/admin/folders/${folderId}/delete`;
-          document.body.appendChild(form);
-          form.submit();
+          if (!window.confirm(`Delete "${btn.dataset.folderLabel}" and all its photos/faces? This can't be undone.`)) return;
+          btn.disabled = true;
+          btn.textContent = "Deleting…";
+          fetch(`/admin/folders/${folderId}/delete`, { method: "POST" })
+            .then(r => { window.location.reload(); })
+            .catch(e => { btn.disabled = false; btn.textContent = "Delete"; alert("Delete failed: " + e); });
           return;
         }
         postAction(folderId, action);

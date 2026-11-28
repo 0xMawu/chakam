@@ -89,21 +89,14 @@
           <button type="submit" class="btn btn-secondary">Set Active</button>
         {% endif %}
       </form>
-      <form method="post action=/admin/events/programs/{{ program.id }}/delete style=margin-top:10px onsubmit=return confirm('Delete this program? All photos and faces will be removed permanently.')>
- <button type=submit class=btn btn-danger>Delete program</button>
- </form>
-    <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
+      <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
             style="margin-top:10px"
-            onsubmit="return confirm('Delete this program? All photos and faces will be removed permanently.')">
+            onsubmit="return window.confirm('Delete this program? All photos and faces will be removed permanently.')">
         <button type="submit" class="btn btn-danger">Delete program</button>
-    </form>
-</div>
+      </form>
+    </div>
 
     <!-- Upload -->
-
- </div>
-
- <!-- Upload -->
     <div class="panel">
       <h2>Upload Photos</h2>
       <p class="hint">Upload photos for attendees to match against. Face detection runs automatically on each photo.</p>
