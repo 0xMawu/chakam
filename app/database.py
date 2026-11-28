@@ -237,6 +237,36 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_clusters_admin_account_id ON clusters(admin_account_id)"
     )
 
+    # Data-isolation cleanup: folders/clusters with admin_account_id = NULL
+    # were created by the auto-watcher before multi-tenancy was added. They
+    # have no owner and are invisible to every admin. Delete them (and their
+    # dependent photos/faces) so they don't silently accumulate.
+    null_folder_ids = [
+        r[0] for r in conn.execute(
+            "SELECT id FROM folders WHERE admin_account_id IS NULL"
+        ).fetchall()
+    ]
+    if null_folder_ids:
+        placeholders = ",".join("?" for _ in null_folder_ids)
+        conn.execute(
+            f"DELETE FROM faces WHERE photo_id IN "
+            f"(SELECT id FROM photos WHERE folder_id IN ({placeholders}))",
+            null_folder_ids,
+        )
+        conn.execute(
+            f"DELETE FROM photos WHERE folder_id IN ({placeholders})",
+            null_folder_ids,
+        )
+        conn.execute(
+            f"DELETE FROM folders WHERE id IN ({placeholders})",
+            null_folder_ids,
+        )
+
+    # Same for clusters with no owner — orphaned from a pre-tenancy run.
+    conn.execute("DELETE FROM faces WHERE cluster_id IN (SELECT id FROM clusters WHERE admin_account_id IS NULL)")
+    conn.execute("UPDATE faces SET cluster_id = NULL WHERE cluster_id IN (SELECT id FROM clusters WHERE admin_account_id IS NULL)")
+    conn.execute("DELETE FROM clusters WHERE admin_account_id IS NULL")
+
     conn.commit()
 
 

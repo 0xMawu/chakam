@@ -109,13 +109,16 @@ def _start_ingestion(db_folder_id: int) -> None:
         # Auto-recluster after ingestion finishes, whether it succeeded
         # or partially errored — new faces are in the DB either way and
         # should be clustered so matching picks them up immediately.
+        # Pass the folder's owner so only that admin's faces are reclustered.
         folder = database.get_folder(db_folder_id)
         if folder and folder["status"] in ("processed", "error"):
+            admin_account_id = folder["admin_account_id"]
             logger.info(
-                "Watcher: auto-reclustering after ingestion of folder id=%s", db_folder_id
+                "Watcher: auto-reclustering after ingestion of folder id=%s (owner=%s)",
+                db_folder_id, admin_account_id,
             )
             try:
-                summary = clustering.run_clustering()
+                summary = clustering.run_clustering(admin_account_id=admin_account_id)
                 logger.info(
                     "Watcher: recluster complete — %d faces → %d clusters, %d unclustered",
                     summary["faces"], summary["clusters"], summary["unclustered"],
@@ -136,13 +139,49 @@ def _start_ingestion(db_folder_id: int) -> None:
     t = threading.Thread(target=_run, daemon=True, name=f"ingest-watcher-{db_folder_id}")
     t.start()
     logger.info("Watcher: started ingestion thread for folder id=%s", db_folder_id)
-    def _run():
-        control = RedisControl(folder_id=db_folder_id)
-        _ingestion.process_folder(db_folder_id, control=control)
 
-    t = threading.Thread(target=_run, daemon=True, name=f"ingest-watcher-{db_folder_id}")
-    t.start()
-    logger.info("Watcher: started ingestion thread for folder id=%s", db_folder_id)
+
+def _resolve_watch_owner() -> int | None:
+    """Resolve the admin who owns watcher-discovered folders.
+
+    Multi-tenancy: every folder needs an owning admin. The watcher isn't
+    tied to a browser session, so ownership comes from config:
+    DRIVE_WATCH_ADMIN_EMAIL (preferred) or DRIVE_WATCH_ADMIN_ID. When
+    neither is set, fall back to the oldest admin account (single-tenant
+    legacy behaviour)."""
+    from app import database
+
+    email = os.environ.get("DRIVE_WATCH_ADMIN_EMAIL", "").strip().lower()
+    if email:
+        with database.get_connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM admin_accounts WHERE LOWER(email) = ?", (email,)
+            ).fetchone()
+            if row:
+                return row["id"]
+        logger.warning(
+            "Watcher: DRIVE_WATCH_ADMIN_EMAIL=%r matches no admin account — "
+            "falling back to oldest admin", email,
+        )
+
+    admin_id_raw = os.environ.get("DRIVE_WATCH_ADMIN_ID", "").strip()
+    if admin_id_raw.isdigit():
+        with database.get_connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM admin_accounts WHERE id = ?", (int(admin_id_raw),)
+            ).fetchone()
+            if row:
+                return row["id"]
+
+    with database.get_connection() as conn:
+        row = conn.execute(
+            "SELECT id FROM admin_accounts ORDER BY id LIMIT 1"
+        ).fetchone()
+        if row:
+            return row["id"]
+
+    logger.warning("Watcher: no admin accounts exist yet — discovered folders will be skipped")
+    return None
 
 
 def _poll_once(parent_folder_id: str, label_prefix: str) -> None:
@@ -190,13 +229,23 @@ def _poll_once(parent_folder_id: str, label_prefix: str) -> None:
         drive_id = subfolder["id"]
         drive_url = _build_folder_url(drive_id)
 
-        if database.folder_exists(drive_id):
+        # Multi-tenancy: the folder needs an owning admin; dedupe against
+        # that admin's folders only (folder_exists_for_admin), since with
+        # multiple tenants the same Drive folder may legitimately belong
+        # to different admins.
+        owner_id = _resolve_watch_owner()
+        if owner_id is None:
+            logger.warning(
+                "Watcher: no owner admin available — skipping registration of %s", drive_id
+            )
+            break
+        if database.folder_exists_for_admin(drive_id, owner_id):
             logger.debug("Watcher: folder %s already registered, skipping", drive_id)
             continue
 
         # Build an auto-label: e.g. "Auto – outside (2026-10-08T14:30:00Z)"
         label = f"{label_prefix} {check_started_at}"
-        db_folder_id = database.add_folder(drive_id, drive_url, label)
+        db_folder_id = database.add_folder(drive_id, drive_url, label, admin_account_id=owner_id)
         database.record_audit_log(
             "watcher_folder_added",
             f"{label} ({drive_id})",
