@@ -174,6 +174,66 @@ def find_matching_photos(selfie_embedding: np.ndarray) -> list[MatchedPhoto]:
     ]
 
 
+def find_matching_photos_by_folder(selfie_embedding: np.ndarray, folder_id: int) -> list[MatchedPhoto]:
+    """
+    Same as find_matching_photos but restricted to one folder (service date).
+    Used by /find/capture when the user selects a specific service date.
+    """
+    face_rows = database.all_faces_with_photo_info(folder_id=folder_id)
+    if not face_rows:
+        return []
+
+    embeddings = np.stack([blob_to_embedding(row["embedding"]) for row in face_rows])
+    distances = np.linalg.norm(embeddings - selfie_embedding, axis=1)
+
+    within_threshold = distances <= MATCH_THRESHOLD
+    if not np.any(within_threshold):
+        logger.info(
+            "Folder-scoped match (folder_id=%d): no face within threshold "
+            "(closest distance=%.3f, threshold=%.3f)",
+            folder_id,
+            float(distances.min()),
+            MATCH_THRESHOLD,
+        )
+        return []
+
+    best_per_photo: dict[int, dict] = {}
+    for row, distance, is_match in zip(face_rows, distances, within_threshold):
+        if not is_match:
+            continue
+        photo_id = row["photo_id"]
+        existing = best_per_photo.get(photo_id)
+        dist_float = float(distance)
+        if existing is None or dist_float < existing["distance"]:
+            best_per_photo[photo_id] = {
+                "distance": dist_float,
+                "drive_file_id": row["drive_file_id"],
+                "folder_label": row["folder_label"],
+            }
+
+    ranked = sorted(best_per_photo.values(), key=lambda item: item["distance"])
+    capped = ranked[:MAX_MATCHED_PHOTOS]
+
+    logger.info(
+        "Folder-scoped match (folder_id=%d): matched %d photo(s) within threshold "
+        "(closest distance=%.3f, threshold=%.3f)%s",
+        folder_id,
+        len(capped),
+        ranked[0]["distance"],
+        MATCH_THRESHOLD,
+        " [capped]" if len(ranked) > MAX_MATCHED_PHOTOS else "",
+    )
+
+    return [
+        MatchedPhoto(
+            drive_file_id=item["drive_file_id"],
+            folder_label=item["folder_label"],
+            distance=item["distance"],
+        )
+        for item in capped
+    ]
+
+
 def find_matching_photos_scoped(
     selfie_embedding: np.ndarray, program_id: int
 ) -> list[MatchedProgramPhoto]:

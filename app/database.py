@@ -677,7 +677,7 @@ def count_clusters(admin_account_id: int | None = None) -> int:
 # Matching (Phase 5)
 # ---------------------------------------------------------------------------
 
-def all_faces_with_photo_info(program_id: int | None = None) -> list[sqlite3.Row]:
+def all_faces_with_photo_info(program_id: int | None = None, folder_id: int | None = None) -> list[sqlite3.Row]:
     """Every face's embedding plus its originating photo/folder, for the
     Phase 7 §7 k-NN matching path. Matching now searches individual face
     embeddings directly rather than cluster centroids, so — unlike the
@@ -692,7 +692,7 @@ def all_faces_with_photo_info(program_id: int | None = None) -> list[sqlite3.Row
     event-program matching isolated from the Drive-backed library and from
     other programs."""
     with get_connection() as conn:
-        if program_id is None:
+        if program_id is None and folder_id is None:
             return conn.execute(
                 """
                 SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
@@ -701,6 +701,18 @@ def all_faces_with_photo_info(program_id: int | None = None) -> list[sqlite3.Row
                 JOIN photos p ON p.id = fc.photo_id
                 JOIN folders f ON f.id = p.folder_id
                 """
+            ).fetchall()
+        elif folder_id is not None:
+            return conn.execute(
+                """
+                SELECT fc.id AS face_id, fc.embedding, p.id AS photo_id,
+                       p.drive_file_id, f.label AS folder_label
+                FROM faces fc
+                JOIN photos p ON p.id = fc.photo_id
+                JOIN folders f ON f.id = p.folder_id
+                WHERE p.folder_id = ?
+                """,
+                (folder_id,),
             ).fetchall()
         else:
             return conn.execute(
