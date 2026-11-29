@@ -62,10 +62,11 @@
         {% if folders %}
         <div class="stack" style="gap:.5rem;">
           {% for folder in folders %}
+          <div style="display:flex;align-items:center;gap:.5rem;">
           <button
             type="button"
             class="link-card"
-            style="width:100%;text-align:left;border:none;cursor:pointer;background:none;"
+            style="flex:1;text-align:left;border:none;cursor:pointer;background:none;"
             onclick="selectFolder({{ folder.id }}, {{ folder.label | tojson }})"
           >
             <span class="link-card-body">
@@ -73,6 +74,19 @@
             </span>
             <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
           </button>
+          {% if is_admin %}
+          <button
+            type="button"
+            aria-label="Delete {{ folder.label }}"
+            style="flex-shrink:0;padding:.45rem .55rem;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer;color:var(--text-muted);"
+            onmouseenter="this.style.color='var(--danger,#e53e3e)';this.style.borderColor='var(--danger,#e53e3e)'"
+            onmouseleave="this.style.color='var(--text-muted)';this.style.borderColor='var(--border)'"
+            onclick="deleteFolder({{ folder.id }}, {{ folder.label | tojson }}, this)"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+          {% endif %}
+          </div>
           {% endfor %}
         </div>
         {% else %}
@@ -206,6 +220,25 @@
       if (lbl) lbl.textContent = label;
       if (section) section.style.display = '';
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function deleteFolder(id, label, btn) {
+      if (!confirm('Remove "' + label + '" from the list? This deletes the folder and all its photos and face data.')) return;
+      btn.disabled = true;
+      fetch('/admin/folders/' + id + '/delete', {
+          method: 'POST',
+          headers: { 'Accept': 'application/json' }
+        })
+        .then(function(r) {
+          if (r.ok) {
+            var row = btn.closest('div[style]');
+            if (row) row.remove();
+          } else {
+            alert('Delete failed.');
+            btn.disabled = false;
+          }
+        })
+        .catch(function() { alert('Delete failed — check your connection.'); btn.disabled = false; });
     }
 
     var video = document.getElementById('cameraVideo');

@@ -57,7 +57,7 @@ def _list_outside_subfolders(service, parent_id: str, modified_since: str | None
     """
     results: list[dict] = []
 
-    def walk(folder_id: str, path: str) -> None:
+    def walk(folder_id: str, path: str, parent_name: str) -> None:
         page_token = None
         while True:
             response = (
@@ -78,18 +78,25 @@ def _list_outside_subfolders(service, parent_id: str, modified_since: str | None
                 current_path = f"{path}/{f['name']}"
                 if f["name"].strip().lower() == _TARGET_FOLDER_NAME:
                     # Found an 'outside' folder — register it but don't
-                    # recurse into it (photos live here, not more folders)
-                    results.append({"id": f["id"], "name": f["name"]})
+                    # recurse into it (photos live here, not more folders).
+                    # parent_name is the immediate containing folder, which
+                    # is typically the service date (e.g. "November 10").
+                    results.append({
+                        "id": f["id"],
+                        "name": f["name"],
+                        "parent_name": parent_name,
+                        "path": current_path,
+                    })
                     logger.debug("Watcher: found 'outside' at %s", current_path)
                 else:
                     # Not 'outside' — recurse into it
-                    walk(f["id"], current_path)
+                    walk(f["id"], current_path, f["name"])
 
             page_token = response.get("nextPageToken")
             if not page_token:
                 break
 
-    walk(parent_id, "")
+    walk(parent_id, "", "")
     return results
 
 def _build_folder_url(folder_id: str) -> str:
@@ -243,8 +250,17 @@ def _poll_once(parent_folder_id: str, label_prefix: str) -> None:
             logger.debug("Watcher: folder %s already registered, skipping", drive_id)
             continue
 
-        # Build an auto-label: e.g. "Auto – outside (2026-10-08T14:30:00Z)"
-        label = f"{label_prefix} {check_started_at}"
+        # Build the label from the service date folder (the immediate parent
+        # of 'outside'), with "(Auto)" appended so admins can tell it was
+        # discovered by the watcher rather than manually added.
+        # e.g. parent_name="November 10" → label="November 10 (Auto)"
+        # Falls back to the ISO timestamp if the parent name is empty
+        # (e.g. 'outside' sits directly under the watch root).
+        parent_name = subfolder.get("parent_name", "").strip()
+        if parent_name:
+            label = f"{parent_name} (Auto)"
+        else:
+            label = f"{check_started_at} (Auto)"
         db_folder_id = database.add_folder(drive_id, drive_url, label, admin_account_id=owner_id)
         database.record_audit_log(
             "watcher_folder_added",
