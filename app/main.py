@@ -354,8 +354,18 @@ def submit_folder(request: Request, drive_link: str = Form(...), label: str = Fo
 
     label_clean = label.strip()
     if not label_clean:
-        error = "Please give this week a label (e.g. \"Week of Jan 12\")."
+        error = "Please choose a service date."
     else:
+        # The form submits an ISO date (YYYY-MM-DD); format it as a
+        # human-readable label matching the watcher's style, e.g.
+        # "10 November 2026". Fall back to the raw value if it doesn't
+        # parse as a date (handles direct POSTs with a plain text label).
+        try:
+            from datetime import date as _date
+            parsed = _date.fromisoformat(label_clean)
+            label_clean = f"{parsed.day} {parsed.strftime('%B %Y')}"
+        except ValueError:
+            pass  # keep whatever was submitted
         try:
             folder_id = extract_folder_id(drive_link)
             if database.folder_exists_for_admin(folder_id, auth.get_admin_id(request)):
@@ -503,6 +513,10 @@ def folder_status(request: Request, folder_id: int):
 def delete_folder(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
+        # JSON callers (e.g. the member-facing picker's delete button) need a
+        # proper 401 rather than a 303 redirect they'd silently follow.
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"error": "Not authenticated."}, status_code=401)
         return redirect
 
     error = None
@@ -525,6 +539,12 @@ def delete_folder(request: Request, folder_id: int):
             f"Deleted \u201c{label}\u201d and its photos/faces. "
             f"Run \u201cRecluster all faces\u201d to update people clusters."
         )
+
+    # JSON response for fetch() callers (e.g. the member-facing picker).
+    if "application/json" in request.headers.get("accept", ""):
+        if error:
+            return JSONResponse({"error": error}, status_code=400)
+        return JSONResponse({"ok": True})
 
     folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
     return templates.TemplateResponse(
@@ -1081,7 +1101,8 @@ def find_photos_page(request: Request):
     folders = database.list_folders()
     # Only show folders that have been processed (have at least one photo with faces)
     ready_folders = [f for f in folders if f["status"] in ("processed", "processing") and f["face_count"] > 0]
-    return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders})
+    is_admin = auth.get_admin_id(request) is not None
+    return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders, "is_admin": is_admin})
 
 
 @app.get("/find/reactions", response_class=HTMLResponse)
