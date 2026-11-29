@@ -1078,7 +1078,10 @@ def find_menu(request: Request):
 
 @app.get("/find/photos", response_class=HTMLResponse)
 def find_photos_page(request: Request):
-    return templates.TemplateResponse("find_photos.html", {"request": request})
+    folders = database.list_folders()
+    # Only show folders that have been processed (have at least one photo with faces)
+    ready_folders = [f for f in folders if f["status"] in ("processed", "processing") and f["face_count"] > 0]
+    return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders})
 
 
 @app.get("/find/reactions", response_class=HTMLResponse)
@@ -1396,6 +1399,11 @@ async def find_capture(request: Request):
 
     body = await request.json()
     data_url = body.get("image", "") if isinstance(body, dict) else ""
+    folder_id_raw = body.get("folder_id") if isinstance(body, dict) else None
+    try:
+        folder_id = int(folder_id_raw) if folder_id_raw is not None else None
+    except (TypeError, ValueError):
+        folder_id = None
 
     if not data_url or "," not in data_url:
         return JSONResponse({"error": "No image received."}, status_code=400)
@@ -1445,7 +1453,11 @@ async def find_capture(request: Request):
 
     logger.info("Received selfie capture (%d bytes), 1 face detected — matching.", len(raw))
 
-    matched_photos = matching.find_matching_photos(faces[0].embedding)
+    matched_photos = (
+        matching.find_matching_photos_by_folder(faces[0].embedding, folder_id)
+        if folder_id is not None
+        else matching.find_matching_photos(faces[0].embedding)
+    )
 
     if not matched_photos:
         return JSONResponse(

@@ -53,6 +53,41 @@
       <p class="lede">Take a quick selfie and we'll privately match your face with photos from this event.</p>
     </section>
 
+    <!-- ── Step 1: Service date picker ── -->
+    {% if not program_id %}
+    <div id="datePicker" class="card" style="max-width:480px;margin:0 auto 2rem;">
+      <div style="padding:1.5rem 1.5rem 1.25rem;">
+        <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p>
+        <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2>
+        {% if folders %}
+        <div class="stack" style="gap:.5rem;">
+          {% for folder in folders %}
+          <button
+            type="button"
+            class="link-card"
+            style="width:100%;text-align:left;border:none;cursor:pointer;background:none;"
+            onclick="selectFolder({{ folder.id }}, {{ folder.label | tojson }})"
+          >
+            <span class="link-card-body">
+              <span class="link-card-title">{{ folder.label }}</span>
+            </span>
+            <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p style="color:var(--text-muted);font-size:.9rem;">No services are available yet. Check back after the next Sunday!</p>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- ── Step 2: Camera (hidden until a date is selected, or always shown for event programs) ── -->
+    <div id="cameraSection" {% if not program_id %}style="display:none"{% endif %}>
+      {% if not program_id %}
+      <p id="selectedLabel" class="eyebrow" style="text-align:center;margin-bottom:1rem;"></p>
+      {% endif %}
+
     <div class="card camera-card">
       <div class="camera-screen" id="cameraScreen">
 
@@ -125,6 +160,7 @@
       <li><span class="step">02</span><p>We look only through approved church photos.</p></li>
       <li><span class="step">03</span><p>Save the moments you love.</p></li>
     </ol>
+    </div><!-- /cameraSection -->
   </main>
 
   <script>
@@ -158,6 +194,19 @@
     // program_id is set when this page is rendered for an event program;
     // null means the church /find/photos flow (render inline gallery).
     var PROGRAM_ID = {{ program_id if program_id else 'null' }};
+    // folder_id is set when the user picks a service date on this page.
+    var FOLDER_ID = null;
+
+    function selectFolder(id, label) {
+      FOLDER_ID = id;
+      var picker = document.getElementById('datePicker');
+      var section = document.getElementById('cameraSection');
+      var lbl = document.getElementById('selectedLabel');
+      if (picker) picker.style.display = 'none';
+      if (lbl) lbl.textContent = label;
+      if (section) section.style.display = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
 
     var video = document.getElementById('cameraVideo');
     var canvas = document.getElementById('captureCanvas');
@@ -255,7 +304,7 @@
         var resp = await fetch(CAPTURE_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl })
+          body: JSON.stringify({ image: dataUrl, folder_id: FOLDER_ID })
         });
         var payload = await resp.json();
 
