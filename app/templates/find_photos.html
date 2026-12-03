@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -54,11 +54,11 @@
     </section>
 
     <!-- ── Step 1: Service date picker ── -->
-    {% if not program_id %}
+    <!-- {% if not program_id %}
     <div class="card" style="max-width:480px;margin:0 auto 2rem;">
       <div style="padding:1.5rem 1.5rem 1.25rem;">
-        <!-- <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p>
-        <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2> -->
+        <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p>
+        <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2>
         {% if folders %}
         <div class="stack" style="gap:.5rem;">
           {% for folder in folders %}
@@ -84,7 +84,7 @@
         {% endif %}
       </div>
     </div>
-    {% endif %}
+    {% endif %} -->
 
     <!-- ── Step 2: Camera ── -->
     <div id="cameraSection" {% if not program_id and not folder_id %}style="display:none"{% endif %}>
