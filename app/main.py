@@ -1099,8 +1099,9 @@ def find_menu(request: Request):
 @app.get("/find/photos", response_class=HTMLResponse)
 def find_photos_page(request: Request):
     folders = database.list_folders()
-    # Only show folders that have been processed (have at least one photo with faces)
-    ready_folders = [f for f in folders if f["status"] in ("processed", "processing") and f["face_count"] > 0]
+    # Show all folders that have been processed or are currently processing —
+    # pending/error/cancelled folders are excluded since they have no photos yet.
+    ready_folders = [f for f in folders if f["status"] in ("processed", "processing", "paused")]
     is_admin = auth.get_admin_id(request) is not None
     return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders, "is_admin": is_admin})
 
