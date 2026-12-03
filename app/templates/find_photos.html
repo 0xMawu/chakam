@@ -55,41 +55,28 @@
 
     <!-- ── Step 1: Service date picker ── -->
     {% if not program_id %}
-    <div id="datePicker" class="card" style="max-width:480px;margin:0 auto 2rem;">
+    <div class="card" style="max-width:480px;margin:0 auto 2rem;">
       <div style="padding:1.5rem 1.5rem 1.25rem;">
         <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p>
         <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2>
         {% if folders %}
         <div class="stack" style="gap:.5rem;">
           {% for folder in folders %}
-          <div style="display:flex;align-items:center;gap:.5rem;">
-            <button
-              type="button"
-              class="link-card"
-              style="flex:1;text-align:left;border:none;background:none;cursor:{% if folder['status'] == 'processed' %}pointer{% else %}default{% endif %};opacity:{% if folder['status'] == 'processed' %}1{% else %}0.6{% endif %};"
-              onclick="selectFolder({{ folder['id'] }}, {{ folder['label'] | tojson }}, '{{ folder['status'] }}')"
-            >
+            {% if folder['status'] == 'processed' %}
+            <a href="/find/photos/{{ folder['id'] }}" class="link-card">
               <span class="link-card-body">
                 <span class="link-card-title">{{ folder['label'] }}</span>
-                {% if folder['status'] != 'processed' %}
-                <span class="link-card-text" style="font-size:.8rem;">Still processing — check back soon</span>
-                {% endif %}
               </span>
               <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-            </button>
-            {% if is_admin %}
-            <button
-              type="button"
-              aria-label="Delete {{ folder['label'] }}"
-              style="flex-shrink:0;padding:.45rem .55rem;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer;color:var(--text-muted);"
-              onmouseenter="this.style.color='var(--danger,#e53e3e)';this.style.borderColor='var(--danger,#e53e3e)'"
-              onmouseleave="this.style.color='var(--text-muted)';this.style.borderColor='var(--border)'"
-              onclick="deleteFolder({{ folder['id'] }}, {{ folder['label'] | tojson }}, this)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-            </button>
+            </a>
+            {% else %}
+            <div class="link-card" style="opacity:.5;cursor:default;">
+              <span class="link-card-body">
+                <span class="link-card-title">{{ folder['label'] }}</span>
+                <span class="link-card-text" style="font-size:.8rem;">Still processing — check back soon</span>
+              </span>
+            </div>
             {% endif %}
-          </div>
           {% endfor %}
         </div>
         {% else %}
@@ -99,10 +86,10 @@
     </div>
     {% endif %}
 
-    <!-- ── Step 2: Camera (hidden until a date is selected, or always shown for event programs) ── -->
-    <div id="cameraSection" {% if not program_id %}style="display:none"{% endif %}>
-      {% if not program_id %}
-      <p id="selectedLabel" class="eyebrow" style="text-align:center;margin-bottom:1rem;"></p>
+    <!-- ── Step 2: Camera ── -->
+    <div id="cameraSection" {% if not program_id and not folder_id %}style="display:none"{% endif %}>
+      {% if folder_label %}
+      <p class="eyebrow" style="text-align:center;margin-bottom:1rem;">{{ folder_label }}</p>
       {% endif %}
 
     <div class="card camera-card">
@@ -208,42 +195,8 @@
     // ── Camera + capture logic ──
     var _state = 'idle'; // idle | requesting | live | captured
     var _stream = null;
-    // program_id is set when this page is rendered for an event program;
-    // null means the church /find/photos flow (render inline gallery).
     var PROGRAM_ID = {{ program_id if program_id else 'null' }};
-    // folder_id is set when the user picks a service date on this page.
-    var FOLDER_ID = null;
-
-    function selectFolder(id, label, status) {
-      if (status !== 'processed') return; // not ready yet
-      FOLDER_ID = id;
-      var picker = document.getElementById('datePicker');
-      var section = document.getElementById('cameraSection');
-      var lbl = document.getElementById('selectedLabel');
-      if (picker) picker.style.display = 'none';
-      if (lbl) lbl.textContent = label;
-      if (section) section.style.display = 'block';
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function deleteFolder(id, label, btn) {
-      if (!confirm('Remove "' + label + '" from the list? This deletes the folder and all its photos and face data.')) return;
-      btn.disabled = true;
-      fetch('/admin/folders/' + id + '/delete', {
-          method: 'POST',
-          headers: { 'Accept': 'application/json' }
-        })
-        .then(function(r) {
-          if (r.ok) {
-            var row = btn.closest('div[style]');
-            if (row) row.remove();
-          } else {
-            alert('Delete failed.');
-            btn.disabled = false;
-          }
-        })
-        .catch(function() { alert('Delete failed — check your connection.'); btn.disabled = false; });
-    }
+    var FOLDER_ID = {{ folder_id if folder_id else 'null' }};
 
     var video = document.getElementById('cameraVideo');
     var canvas = document.getElementById('captureCanvas');

@@ -1106,6 +1106,21 @@ def find_photos_page(request: Request):
     return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders, "is_admin": is_admin})
 
 
+@app.get("/find/photos/{folder_id}", response_class=HTMLResponse)
+def find_photos_scan(request: Request, folder_id: int):
+    """Scan page for a specific service folder. Linked from the date picker."""
+    folder = database.get_folder(folder_id)
+    if folder is None or folder["status"] != "processed":
+        return RedirectResponse(url="/find/photos", status_code=302)
+    return templates.TemplateResponse("find_photos.html", {
+        "request": request,
+        "folders": [],           # hides the date picker
+        "folder_id": folder_id,  # tells the capture JS which folder to scope
+        "folder_label": folder["label"],
+        "is_admin": auth.get_admin_id(request) is not None,
+    })
+
+
 @app.get("/find/reactions", response_class=HTMLResponse)
 def find_reactions_page(request: Request):
     """Stub page for the not-yet-built Reaction Finder (see
