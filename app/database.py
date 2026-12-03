@@ -1245,9 +1245,24 @@ def increment_photo_count(program_id: int) -> None:
 
 def upsert_admin_account(google_sub: str, email: str, display_name: str) -> int:
     """Insert or update an admin_accounts row keyed on google_sub.
-    On conflict, email and display_name are refreshed (they can change if
-    the Google account owner updates their profile). Returns the row id."""
+    If a placeholder row exists for this email (google_sub starts with
+    'placeholder_'), update it in-place with the real google_sub so
+    folders already assigned to that email continue to work.
+    Returns the row id."""
     with get_connection() as conn:
+        # Check if there's a placeholder row for this email — if so, claim it.
+        placeholder = conn.execute(
+            "SELECT id FROM admin_accounts WHERE LOWER(email) = LOWER(?) AND google_sub LIKE 'placeholder_%'",
+            (email,),
+        ).fetchone()
+        if placeholder:
+            conn.execute(
+                "UPDATE admin_accounts SET google_sub = ?, display_name = ? WHERE id = ?",
+                (google_sub, display_name, placeholder["id"]),
+            )
+            conn.commit()
+            return placeholder["id"]
+
         conn.execute(
             """
             INSERT INTO admin_accounts (google_sub, email, display_name)
