@@ -106,6 +106,26 @@ def init_db() -> None:
         conn.executescript(SCHEMA)
         conn.commit()
         _run_migrations(conn)
+        _seed_admin(conn)
+
+
+def _seed_admin(conn: sqlite3.Connection) -> None:
+    """Ensure the primary admin account always exists.
+
+    Uses a placeholder google_sub so the row is ready for the watcher
+    immediately. When folcphography@gmail.com logs in via OAuth,
+    upsert_admin_account detects the placeholder and replaces it with
+    the real google_sub in-place, keeping the same id so folder ownership
+    never changes."""
+    existing = conn.execute(
+        "SELECT id FROM admin_accounts WHERE LOWER(email) = 'folcphography@gmail.com'"
+    ).fetchone()
+    if not existing:
+        conn.execute(
+            "INSERT INTO admin_accounts (google_sub, email, display_name) VALUES (?, ?, ?)",
+            ("placeholder_primary", "folcphography@gmail.com", "Folc Photography"),
+        )
+        conn.commit()
 
 
 def _run_migrations(conn: sqlite3.Connection) -> None:
