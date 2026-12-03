@@ -54,11 +54,11 @@
     </section>
 
     <!-- ── Step 1: Service date picker ── -->
-    <!-- {% if not program_id %}
+    {% if not program_id %}
     <div class="card" style="max-width:480px;margin:0 auto 2rem;">
       <div style="padding:1.5rem 1.5rem 1.25rem;">
-        <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p>
-        <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2>
+        <!-- <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p> -->
+        <!-- <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2> -->
         {% if folders %}
         <div class="stack" style="gap:.5rem;">
           {% for folder in folders %}
@@ -73,18 +73,18 @@
             <div class="link-card" style="opacity:.5;cursor:default;">
               <span class="link-card-body">
                 <span class="link-card-title">{{ folder['label'] }}</span>
-                <span class="link-card-text" style="font-size:.8rem;">Still processing — check back soon</span>
+                <!-- <span class="link-card-text" style="font-size:.8rem;">Still processing — check back soon</span> -->
               </span>
             </div>
             {% endif %}
           {% endfor %}
         </div>
         {% else %}
-        <p style="color:var(--text-muted);font-size:.9rem;">No services are available yet. Check back after the next Sunday!</p>
+        <!-- <p style="color:var(--text-muted);font-size:.9rem;">No services are available yet. Check back after the next Sunday!</p> -->
         {% endif %}
       </div>
     </div>
-    {% endif %} -->
+    {% endif %}
 
     <!-- ── Step 2: Camera ── -->
     <div id="cameraSection" {% if not program_id and not folder_id %}style="display:none"{% endif %}>
