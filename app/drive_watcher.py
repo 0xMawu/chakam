@@ -130,10 +130,13 @@ def _start_ingestion(db_folder_id: int) -> None:
                     "Watcher: recluster complete — %d faces → %d clusters, %d unclustered",
                     summary["faces"], summary["clusters"], summary["unclustered"],
                 )
-                database.record_audit_log(
-                    "watcher_auto_recluster",
-                    f"folder id={db_folder_id}: {summary['faces']} faces → "
-                    f"{summary['clusters']} clusters, {summary['unclustered']} unclustered",
+                database.insert_audit_log_v2(
+                    action="watcher_auto_recluster",
+                    detail=(
+                        f"folder id={db_folder_id}: {summary['faces']} faces → "
+                        f"{summary['clusters']} clusters, {summary['unclustered']} unclustered"
+                    ),
+                    admin_account_id=admin_account_id,
                 )
             except Exception:
                 logger.exception(
@@ -155,36 +158,55 @@ def _resolve_watch_owner() -> int | None:
     tied to a browser session, so ownership comes from config:
     DRIVE_WATCH_ADMIN_EMAIL (preferred) or DRIVE_WATCH_ADMIN_ID. When
     neither is set, fall back to the oldest admin account (single-tenant
-    legacy behaviour)."""
+    legacy behaviour).
+
+    NOTE: The admin must have logged in via OAuth at least once before
+    their account exists in admin_accounts. If DRIVE_WATCH_ADMIN_EMAIL is
+    set but the account isn't there yet, the watcher falls back to the
+    oldest admin and logs a warning."""
     from app import database
 
     email = os.environ.get("DRIVE_WATCH_ADMIN_EMAIL", "").strip().lower()
     if email:
         with database.get_connection() as conn:
             row = conn.execute(
-                "SELECT id FROM admin_accounts WHERE LOWER(email) = ?", (email,)
+                "SELECT id, email FROM admin_accounts WHERE LOWER(email) = ?", (email,)
             ).fetchone()
             if row:
+                logger.info(
+                    "Watcher: resolved owner to admin id=%s (%s) via DRIVE_WATCH_ADMIN_EMAIL",
+                    row["id"], row["email"],
+                )
                 return row["id"]
         logger.warning(
-            "Watcher: DRIVE_WATCH_ADMIN_EMAIL=%r matches no admin account — "
-            "falling back to oldest admin", email,
+            "Watcher: DRIVE_WATCH_ADMIN_EMAIL=%r matches no admin_accounts row — "
+            "the account must log in via OAuth at least once before the watcher "
+            "can assign folders to it. Falling back to oldest admin account.",
+            email,
         )
 
     admin_id_raw = os.environ.get("DRIVE_WATCH_ADMIN_ID", "").strip()
     if admin_id_raw.isdigit():
         with database.get_connection() as conn:
             row = conn.execute(
-                "SELECT id FROM admin_accounts WHERE id = ?", (int(admin_id_raw),)
+                "SELECT id, email FROM admin_accounts WHERE id = ?", (int(admin_id_raw),)
             ).fetchone()
             if row:
+                logger.info(
+                    "Watcher: resolved owner to admin id=%s (%s) via DRIVE_WATCH_ADMIN_ID",
+                    row["id"], row["email"],
+                )
                 return row["id"]
 
     with database.get_connection() as conn:
         row = conn.execute(
-            "SELECT id FROM admin_accounts ORDER BY id LIMIT 1"
+            "SELECT id, email FROM admin_accounts ORDER BY id LIMIT 1"
         ).fetchone()
         if row:
+            logger.info(
+                "Watcher: resolved owner to oldest admin id=%s (%s) (fallback)",
+                row["id"], row["email"],
+            )
             return row["id"]
 
     logger.warning("Watcher: no admin accounts exist yet — discovered folders will be skipped")
@@ -262,9 +284,10 @@ def _poll_once(parent_folder_id: str, label_prefix: str) -> None:
         else:
             label = f"{check_started_at} (Auto)"
         db_folder_id = database.add_folder(drive_id, drive_url, label, admin_account_id=owner_id)
-        database.record_audit_log(
-            "watcher_folder_added",
-            f"{label} ({drive_id})",
+        database.insert_audit_log_v2(
+            action="watcher_folder_added",
+            detail=f"{label} ({drive_id})",
+            admin_account_id=owner_id,
         )
         logger.info(
             "Watcher: registered new 'outside' subfolder %s as folder id=%s (%s)",
