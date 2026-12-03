@@ -58,6 +58,20 @@
         internal service-only photos should never be pasted in.
       </p>
 
+      <details style="margin-bottom:1.25rem;">
+        <summary style="cursor:pointer;font-weight:600;font-size:.9rem;color:var(--text-muted);user-select:none;">How to share a Drive folder with Chakam ▾</summary>
+        <ol style="margin:.75rem 0 0 1.1rem;padding:0;font-size:.875rem;line-height:1.7;color:var(--text-muted);">
+          <li>Open the folder in Google Drive.</li>
+          <li>Click <strong>Share</strong> (top-right).</li>
+          <li>In the "Add people and groups" field, paste:<br>
+            <code style="background:var(--surface-raised,#f4f4f5);padding:.15rem .4rem;border-radius:4px;font-size:.82rem;user-select:all;">chakam@chakam-516006.iam.gserviceaccount.com</code>
+          </li>
+          <li>Set the role to <strong>Viewer</strong>.</li>
+          <li>Uncheck "Notify people" and click <strong>Share</strong>.</li>
+          <li>Copy the folder link and paste it below.</li>
+        </ol>
+      </details>
+
       {% if error %}
         <div class="notice error">{{ error }}</div>
       {% endif %}
