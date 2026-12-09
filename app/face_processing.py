@@ -41,12 +41,15 @@ from PIL import Image, ImageOps
 
 logger = logging.getLogger(__name__)
 
-# Which insightface model pack to load. "buffalo_l" (SCRFD-10GF detector +
-# ArcFace-class "w600k_r50" recognition model, both ONNX) is insightface's
-# standard general-purpose pack and what spec Section 4's "SCRFD/ArcFace-
-# class" language points at. Configurable in case a smaller/faster pack
-# (e.g. "buffalo_s") is ever worth trading accuracy for ingestion speed.
-FACE_MODEL_PACK = os.environ.get("FACE_MODEL_PACK", "buffalo_l")
+# Which insightface model pack to load. Default "chakam" is a custom pack
+# built by scripts/fetch_models.py: buffalo_l's SCRFD-10GF detector
+# (det_10g, good at small/angled faces) + buffalo_s's MobileFaceNet
+# recognizer (w600k_mbf, ~13MB vs ~170MB for buffalo_l's w600k_r50).
+# The recognizer is what dominates RAM, so this keeps detection quality
+# while cutting memory. Both recognizers output 512-d embeddings, but in
+# DIFFERENT spaces -- switching packs means re-ingesting photos and
+# re-checking MATCH_THRESHOLD. Set FACE_MODEL_PACK=buffalo_l to go back.
+FACE_MODEL_PACK = os.environ.get("FACE_MODEL_PACK", "chakam")
 
 # Square size (pixels) the detector internally resizes to before running
 # SCRFD -- insightface's own default. Larger finds smaller/more distant
@@ -65,7 +68,7 @@ FACE_DET_THRESH = float(os.environ.get("FACE_DET_THRESH", "0.5"))
 # same tradeoff the old FACE_DETECTION_MODEL=cnn knob offered for dlib.
 FACE_CTX_ID = int(os.environ.get("FACE_CTX_ID", "-1"))
 
-# buffalo_l's recognition model ("w600k_r50") always outputs 512-d
+# Both w600k_r50 (buffalo_l) and w600k_mbf (buffalo_s / "chakam") output 512-d
 # embeddings; not independently configurable, just documented here since
 # EMBEDDING_DIM (database_pg.py / .env) needs to match it.
 EMBEDDING_DIM = 512
@@ -163,7 +166,6 @@ def _get_face_app():
         return _face_app
 
     from insightface.app import FaceAnalysis
-    from insightface.model_zoo import model_zoo
 
     logger.info("Loading insightface FaceAnalysis (pack=%s, det+rec only)...", FACE_MODEL_PACK)
     t0 = time.monotonic()
