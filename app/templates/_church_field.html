@@ -1,0 +1,14 @@
+{# Which church: a choice only for people who belong to more than one. #}
+{% if churches | length > 1 %}
+        <div class="field">
+          <label for="church_id">Church</label>
+          <select id="church_id" name="church_id" required>
+            <option value="">Choose a church</option>
+            {% for c in churches %}
+            <option value="{{ c.id }}"{{ " selected" if c.id | string == values.church_id | string }}>{{ c.name }}, {{ c.town }}</option>
+            {% endfor %}
+          </select>
+        </div>
+{% else %}
+        <p class="hint">Church: <strong>{{ churches[0].name }}, {{ churches[0].town }}</strong></p>
+{% endif %}

@@ -1,0 +1,19 @@
+{# Country and region. places.js refills the regions when the country changes. #}
+{% set any_region = any_region | default(false) %}
+        <div class="field">
+          <label for="country">Country</label>
+          <select id="country" name="country" data-country>
+            {% for code, name in countries %}
+            <option value="{{ code }}"{{ " selected" if code == country }}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" data-region-field{{ " hidden" if not regions }}>
+          <label for="region">Region</label>
+          <select id="region" name="region" data-region data-first="{{ 'All regions' if any_region else 'Choose a region' }}">
+            <option value="">{{ "All regions" if any_region else "Choose a region" }}</option>
+            {% for name in regions %}
+            <option value="{{ name }}"{{ " selected" if name == region }}>{{ name }}</option>
+            {% endfor %}
+          </select>
+        </div>

@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "My church" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "my-church" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form" style="max-width:48rem">
+    <div class="page-head">
+      <span class="eyebrow">{{ "My church" if churches else "First step" }}</span>
+      <h1>{{ "Your church" if churches else "Which church do you attend?" }}</h1>
+      {% if not churches %}<p class="lede">Set your church before adding any photos. It keeps each church's events together, so guests can find theirs.</p>{% endif %}
+    </div>
+
+    {% include "_messages.html" %}
+
+    {% for c in churches %}
+    <div class="panel" id="church-{{ c.id }}">
+      <div class="title-row">
+        <h2>{{ c.name }}</h2>
+        <span class="badge {{ 'active' if c.status == 'approved' and c.member_status == 'approved' else 'pending' }}">{{ "Waiting to join" if c.member_status != "approved" else "Approved" if c.status == "approved" else "Waiting for approval" }}</span>
+      </div>
+      <p class="hint">{{ c | place }}</p>
+
+      {% if c.member_status != "approved" %}
+      <p>A manager of this church needs to accept you before you can add photos to it.</p>
+      <form method="post" action="/admin/my-church/{{ c.id }}/leave"><button type="submit" class="btn btn-small btn-secondary">Cancel request</button></form>
+      {% else %}
+        {% if c.status != "approved" %}<p class="hint">You can add photos and share links now. The church shows up in the public list once it's approved.</p>{% endif %}
+        {% if c.role == "manager" %}
+        <h3>People who can add photos</h3>
+        <ul class="people">
+          {% for person in c.people %}
+          <li>
+            <span class="person">{{ person.display_name or person.email }}<span class="hint">{{ person.email }}{{ ", manager" if person.role == "manager" }}{{ ", asked to join" if person.status != "approved" }}</span></span>
+            {% if person.role != "manager" %}
+            <span class="row-actions">
+              {% if person.status != "approved" %}
+              <form method="post" action="/admin/my-church/{{ c.id }}/people/{{ person.id }}/accept"><button type="submit" class="btn btn-small">Accept</button></form>
+              {% endif %}
+              <form method="post" action="/admin/my-church/{{ c.id }}/people/{{ person.id }}/remove"><button type="submit" class="btn btn-small btn-secondary">{{ "Decline" if person.status != "approved" else "Remove" }}</button></form>
+            </span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        <details>
+          <summary>Change name, town or region</summary>
+          <form method="post" action="/admin/my-church/{{ c.id }}/edit">
+            <div class="field"><label for="name-{{ c.id }}">Church name</label><input type="text" id="name-{{ c.id }}" name="name" value="{{ c.name }}" maxlength="120" required></div>
+            <div class="field"><label for="town-{{ c.id }}">Town or area</label><input type="text" id="town-{{ c.id }}" name="town" value="{{ c.town }}" maxlength="120" required></div>
+            <div class="field"><label for="country-{{ c.id }}">Country</label>
+              <select id="country-{{ c.id }}" name="country" data-country data-loaded="{{ c.country }}">{% for code, label in countries %}<option value="{{ code }}"{{ " selected" if code == c.country }}>{{ label }}</option>{% endfor %}</select></div>
+            <div class="field" data-region-field><label for="region-{{ c.id }}">Region</label>
+              <select id="region-{{ c.id }}" name="region" data-region data-first="Choose a region" data-value="{{ c.region }}"><option value="{{ c.region }}">{{ c.region or "Choose a region" }}</option></select></div>
+            <button type="submit" class="btn btn-secondary">Save</button>
+          </form>
+        </details>
+        {% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    <{{ "details" if churches else "div" }} class="panel"{{ " open" if churches and values }}>
+      {% if churches %}<summary>Add or join another church</summary>{% endif %}
+      <form method="post" action="/admin/my-church" id="church-form">
+        {% set region = values.region | default("") %}
+        {% include "_place_fields.html" %}
+        <div class="field">
+          <label for="church-name">Church name</label>
+          <input type="text" id="church-name" name="name" value="{{ values.name | default('') }}" maxlength="120" autocomplete="off" placeholder="e.g. Calvary Temple ICGC" required>
+        </div>
+        <div id="similar" class="similar" aria-live="polite" hidden>
+          <p class="field-hint">Is one of these yours? Ask to join it instead of adding it again.</p>
+          <ul class="people" id="similar-list"></ul>
+        </div>
+        <div class="field">
+          <label for="town">Town or area</label>
+          <input type="text" id="town" name="town" value="{{ values.town | default('') }}" maxlength="120" placeholder="e.g. Spintex" required>
+        </div>
+        <button type="submit" class="btn">Add my church</button>
+        <p class="field-hint">You'll be its manager: you decide who else can add photos.</p>
+      </form>
+    </{{ "details" if churches else "div" }}>
+  </main>
+
+  {% include "_foot.html" %}
+  <script src="/static/places.js"></script>
+  <script>
+    // Suggest churches already on Chakam while a name is being typed.
+    (function () {
+      var form = document.getElementById('church-form');
+      var box = document.getElementById('similar');
+      var list = document.getElementById('similar-list');
+      var timer = null, latest = 0;
+
+      function show(found) {
+        list.textContent = '';
+        found.forEach(function (church) {
+          var row = document.createElement('li');
+          var who = document.createElement('span');
+          who.className = 'person';
+          who.textContent = church.name;
+          var place = document.createElement('span');
+          place.className = 'hint';
+          place.textContent = church.place;
+          who.appendChild(place);
+          row.appendChild(who);
+          var button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'btn btn-small';
+          button.textContent = church.mine ? 'Already yours' : 'Ask to join';
+          button.disabled = church.mine;
+          button.addEventListener('click', function () {
+            var join = document.createElement('form');
+            join.method = 'post';
+            join.action = '/admin/my-church/' + church.id + '/join';
+            document.body.appendChild(join);
+            join.submit();
+          });
+          row.appendChild(button);
+          list.appendChild(row);
+        });
+        box.hidden = found.length === 0;
+      }
+
+      function look() {
+        var name = form.elements.name.value.trim();
+        var turn = ++latest;
+        if (name.length < 3) { show([]); return; }
+        var query = new URLSearchParams({ name: name, country: form.elements.country.value, region: form.elements.region.value });
+        fetch('/admin/my-church/similar?' + query)
+          .then(function (r) { return r.ok ? r.json() : { churches: [] }; })
+          .then(function (data) { if (turn === latest) show(data.churches); })
+          .catch(function () {});
+      }
+      function soon() { clearTimeout(timer); timer = setTimeout(look, 300); }
+      form.elements.name.addEventListener('input', soon);
+      form.elements.country.addEventListener('change', soon);
+      form.elements.region.addEventListener('change', soon);
+      look();
+    })();
+  </script>
+</body>
+</html>

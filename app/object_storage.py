@@ -114,12 +114,13 @@ def get(key: str, local_dir: Path) -> Optional[bytes]:
         return None
 
 
-def put(key: str, data: bytes, local_dir: Path, content_type: str = "image/jpeg") -> None:
+def put(key: str, data: bytes, local_dir: Path, content_type: str = "image/jpeg") -> bool:
     """Best-effort: a failed cache write must never fail the request that
     triggered it -- the caller already has the bytes it needs to respond
     with; this call is purely a future-request optimization. Mirrors the
     old code's tolerance for a local disk write failing (it caught
-    OSError around cache_path.write_bytes() and just logged a warning)."""
+    OSError around cache_path.write_bytes() and just logged a warning). Returns whether the data was stored, for
+    callers keeping something that can't be rebuilt, like an uploaded photo."""
     if enabled():
         try:
             _get_client().put_object(
@@ -127,10 +128,11 @@ def put(key: str, data: bytes, local_dir: Path, content_type: str = "image/jpeg"
                 Key=_full_key(key),
                 Body=data,
                 ContentType=content_type,
-                CacheControl="public, max-age=604800, immutable",
+                CacheControl="private, max-age=604800",
             )
         except Exception:
             logger.exception("S3 put failed for key=%s -- thumbnail will be rebuilt next request", key)
+            return False
     else:
         try:
             path = local_dir / key
@@ -138,3 +140,19 @@ def put(key: str, data: bytes, local_dir: Path, content_type: str = "image/jpeg"
             path.write_bytes(data)
         except OSError as e:
             logger.warning("Could not cache %s to local disk: %s", key, e)
+            return False
+    return True
+
+
+def delete(key: str, local_dir: Path) -> None:
+    """Best-effort removal of one stored object. Missing objects are fine."""
+    if enabled():
+        try:
+            _get_client().delete_object(Bucket=S3_BUCKET, Key=_full_key(key))
+        except Exception:
+            logger.exception("S3 delete failed for key=%s", key)
+    else:
+        try:
+            (local_dir / key).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Could not delete %s from local disk: %s", key, e)

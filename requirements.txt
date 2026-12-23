@@ -28,10 +28,7 @@ onnxruntime>=1.19.2
 # Phase 3 (clustering)
 scikit-learn==1.5.2
 
-# Phase 7 §6 (Postgres + pgvector) -- only needed for app/database_pg.py
-# and scripts/migrate_to_postgres.py. The live app (main.py) still runs
-# on SQLite (app/database.py); these are additive, not a replacement yet
-# -- see PHASE7_SCALE_ARCHITECTURE.md §12 for the cutover plan.
+# Postgres (Neon). Only used when DATABASE_URL is set; see app/db_backend.py.
 psycopg2-binary==2.9.9
 
 # Phase 7 §9 (durable ingestion queue) -- app/ingest_queue.py. Requires a
@@ -53,3 +50,6 @@ boto3==1.35.24
 # event-photo-flow-with-oauth (task 2.1) — Google OAuth helpers
 httpx==0.27.2
 python-jose[cryptography]==3.3.0
+
+# QR codes for event links
+segno==1.6.6

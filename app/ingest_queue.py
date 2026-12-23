@@ -57,6 +57,7 @@ only catches that case at the *next app startup*, not immediately.
 """
 import logging
 import os
+import threading
 import time
 
 import redis
@@ -110,6 +111,75 @@ def get_job(folder_id: int) -> Job | None:
         return Job.fetch(_job_id(folder_id), connection=get_redis())
     except NoSuchJobError:
         return None
+    except Exception:
+        # Ingestion normally runs in this process (see start_local), so an
+        # unreachable Redis just means there is no queued job to find.
+        logger.warning("Redis unreachable looking up the job for folder id=%s", folder_id)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# In-process ingestion: the path the admin page and the Drive watcher use
+# ---------------------------------------------------------------------------
+
+class LocalControl:
+    """Pause/stop flags for a run in this process. `paused` starts *set*,
+    meaning "not paused, go ahead" (same convention as RedisControl)."""
+
+    def __init__(self):
+        self.paused = threading.Event()
+        self.paused.set()
+        self.stopped = threading.Event()
+
+
+_local_runs: dict[int, LocalControl] = {}
+
+# Folders are processed one after another: face detection already uses every
+# core, and many churches can press Process at the same time.
+_turn = threading.Lock()
+_local_lock = threading.Lock()
+
+
+def start_local(folder_id: int, on_finish=None) -> bool:
+    """Process a folder in a background thread. Returns False if that
+    folder is already running here. `on_finish` runs after ingestion."""
+    with _local_lock:
+        if folder_id in _local_runs:
+            return False
+        control = _local_runs[folder_id] = LocalControl()
+
+    def _run():
+        try:
+            while not _turn.acquire(timeout=1):
+                if control.stopped.is_set():
+                    database.update_folder_status(folder_id, "cancelled")
+                    return
+            try:
+                ingestion.process_folder(folder_id, control=control)
+            finally:
+                _turn.release()
+        except Exception:
+            logger.exception("Ingestion crashed for folder id=%s", folder_id)
+            database.update_folder_status(folder_id, "error")
+        finally:
+            with _local_lock:
+                _local_runs.pop(folder_id, None)
+        if on_finish is not None:
+            on_finish()
+
+    try:
+        threading.Thread(target=_run, daemon=True, name=f"ingest-{folder_id}").start()
+    except Exception:
+        with _local_lock:
+            _local_runs.pop(folder_id, None)
+        raise
+    return True
+
+
+def _control_for(folder_id: int):
+    with _local_lock:
+        local = _local_runs.get(folder_id)
+    return local if local is not None else RedisControl(folder_id)
 
 
 def is_active(folder_id: int) -> bool:
@@ -119,6 +189,9 @@ def is_active(folder_id: int) -> bool:
     that had this job died without RQ's own monitoring noticing yet" —
     that's what RQ's Worker heartbeat/monitoring is for at the
     infrastructure level (out of scope here; see module docstring)."""
+    with _local_lock:
+        if folder_id in _local_runs:
+            return True
     job = get_job(folder_id)
     if job is None:
         return False
@@ -240,15 +313,15 @@ def _clear_control_flags(folder_id: int) -> None:
 
 
 def request_pause(folder_id: int) -> None:
-    RedisControl(folder_id).paused.clear()
+    _control_for(folder_id).paused.clear()
 
 
 def request_resume(folder_id: int) -> None:
-    RedisControl(folder_id).paused.set()
+    _control_for(folder_id).paused.set()
 
 
 def request_stop(folder_id: int) -> None:
-    control = RedisControl(folder_id)
+    control = _control_for(folder_id)
     control.stopped.set()
     control.paused.set()  # wake a currently-paused run so it notices the stop
 

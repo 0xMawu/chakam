@@ -2,3 +2,13 @@ service-account.json
 .env
 .env.*
 !.env.example
+
+# Photos, faces and the database never belong in git
+data/
+
+venv/
+.venv/
+..venv/
+__pycache__/
+*.pyc
+_backup_*/

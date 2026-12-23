@@ -46,19 +46,26 @@ import json
 import logging
 import os
 import secrets
-import sqlite3
-import time
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import auth, clustering, database, drive_watcher, ingest_queue, ingestion, matching, object_storage, oauth, security, tokens
+from app import (
+    auth, church_routes, churches, clustering, database, drive_watcher, event_faces, ingest_queue,
+    matching, object_storage, oauth, security, tokens, web,
+)
 from app.drive_utils import InvalidDriveFolderLink, extract_folder_id
 from app.face_processing import ImageDecodeError, detect_faces
+from app.labels import format_date, format_service_label, guest_event_list, parse_date
+from app.web import FACE_THUMB_CACHE_DIR, PHOTO_SIZES, THUMB_CACHE_DIR, UPLOAD_CACHE_DIR, templates
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +92,17 @@ logging.basicConfig(level=logging.INFO, force=True)
 # request, so it's both the most abuse-prone and the most expensive route
 # in the app. /admin/login: a shared password with no per-user lockout,
 # so this is the only thing slowing down a brute-force attempt.
+#
+# Selfie scans are limited per device, because a whole congregation can
+# share one Wi-Fi address. The much higher per-network cap still stops
+# someone from getting round that by clearing cookies.
 FIND_CAPTURE_LIMITER = security.RateLimiter(max_requests=8, window_seconds=5 * 60)
+FIND_NETWORK_LIMITER = security.RateLimiter(
+    max_requests=int(os.environ.get("SCANS_PER_NETWORK", "200")), window_seconds=5 * 60
+)
 LOGIN_LIMITER = security.RateLimiter(max_requests=10, window_seconds=15 * 60)
 
 BASE_DIR = os.path.dirname(__file__)
-THUMB_CACHE_DIR = Path(BASE_DIR).parent / "data" / "thumb_cache"
 
 app = FastAPI(title="Church Photo Finder")
 
@@ -97,13 +110,31 @@ app = FastAPI(title="Church Photo Finder")
 _is_production = os.environ.get("RAILWAY_ENVIRONMENT") or os.environ.get("RAILWAY_PROJECT_ID")
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get("SESSION_SECRET", "dev-only-insecure-secret"),
+    secret_key=web.SESSION_SECRET,
     https_only=bool(_is_production),
     same_site="lax",
 )
 
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
-templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+app.include_router(church_routes.router)
+
+
+def _mark_device(request: Request) -> None:
+    """Give this browser a random id in its signed cookie, for rate limiting."""
+    if "device_id" not in request.session:
+        request.session["device_id"] = secrets.token_urlsafe(9)
+
+
+def _check_scan_limits(request: Request) -> tuple[bool, float]:
+    """Returns (allowed, retry_after_seconds) for one selfie scan."""
+    ip = security.client_ip(request)
+    device_id = request.session.get("device_id")
+    # No device id means the scan page was never opened (e.g. a script), so
+    # those requests share the small allowance for their address.
+    allowed, retry_after = FIND_CAPTURE_LIMITER.check(f"device:{device_id}" if device_id else f"ip:{ip}")
+    if not allowed:
+        return allowed, retry_after
+    return FIND_NETWORK_LIMITER.check(ip)
 
 
 @app.on_event("startup")
@@ -130,7 +161,8 @@ def on_startup():
     except Exception:
         logger.exception("Skipping stuck-folder reconciliation -- couldn't reach Redis.")
 
-    import os as _os_reset; _rf = str(__import__("pathlib").Path(BASE_DIR).parent / "data" / ".data_reset_v1"); _os_reset.path.exists(_rf) or (database.delete_all_folders(), __import__("pathlib").Path(_rf).parent.mkdir(parents=True,exist_ok=True), open(_rf,"w").close(), logger.info("One-time reset done.")); del _os_reset; drive_watcher.start()   # ← add this
+    event_faces.wake(UPLOAD_CACHE_DIR)  # finish photos a restart interrupted
+    drive_watcher.start()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -152,14 +184,14 @@ def healthz():
         with database.get_connection() as conn:
             conn.execute("SELECT 1")
         return JSONResponse({"status": "ok"})
-    except Exception as e:
+    except Exception:
         logger.exception("Health check failed")
-        return JSONResponse({"status": "error", "detail": str(e)}, status_code=503)
+        return JSONResponse({"status": "error"}, status_code=503)
 
 
 @app.get("/admin/login", response_class=HTMLResponse)
 def oauth_login_page(request: Request):
-    if auth.get_admin_id(request) is not None:
+    if auth.is_signed_in_admin(request):
         return RedirectResponse(url="/admin", status_code=303)
     return templates.TemplateResponse(
         "admin_login.html",
@@ -227,6 +259,9 @@ def oauth_callback(request: Request):
     try:
         token_response = oauth.exchange_code(code)
         claims = oauth.verify_id_token(token_response["id_token"], token_response.get("access_token", ""))
+        if str(claims.get("email_verified")).lower() != "true":
+            logger.warning("oauth_callback: refused a Google account with an unverified email")
+            return RedirectResponse(url="/admin/login?oauth_error=unverified", status_code=303)
         admin_id = database.upsert_admin_account(
             claims["sub"],
             claims["email"],
@@ -237,7 +272,8 @@ def oauth_callback(request: Request):
         logger.warning("oauth_callback: OAuthError — %s", e)
         return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
 
-    return RedirectResponse(url="/admin/track", status_code=303)
+    # First time here: they set their church before anything else.
+    return web.go("/admin/track" if churches.joined(admin_id) else "/admin/my-church")
 
 
 @app.post("/admin/logout")
@@ -309,141 +345,118 @@ def _get_program_or_404(program_id: int, admin_id: int):
     return program
 
 
-def _admin_programs(admin_id: int) -> list[dict]:
-    """Every program (any status) owned by one admin, newest first —
-    the tenant-scoped list for the admin events dashboard."""
-    with database.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM programs WHERE admin_account_id = ? ORDER BY created_at DESC",
-            (admin_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
 @app.get("/admin", response_class=HTMLResponse)
 def admin_home(request: Request):
     return RedirectResponse(url="/admin/church", status_code=302)
 
 
-@app.get("/admin/church", response_class=HTMLResponse)
-def admin_church(request: Request):
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
-    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
+def _church_photos_page(request: Request, values: dict | None = None, error: str | None = None, status_code: int = 200):
+    from app import drive_client
+
+    admin_id = auth.get_admin_id(request)
+    message = web.take_flash(request)
     return templates.TemplateResponse(
         "admin_church.html",
         {
             "request": request,
-            "folders": folders,
-            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
-            "error": None,
-            "success": None,
+            "folders": database.list_folders(admin_account_id=admin_id),
+            "cluster_count": database.count_clusters(admin_account_id=admin_id),
+            "churches": churches.joined(admin_id),
+            "values": values or {},
+            "today": _today(),
+            "share_address": drive_client.share_address(),
+            "error": error or message["error"],
+            "success": message["success"],
         },
+        status_code=status_code,
     )
+
+
+def _today() -> str:
+    """The latest date the event form's calendar offers."""
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+
+
+@app.get("/admin/church", response_class=HTMLResponse)
+def admin_church(request: Request):
+    return web.require_church(request) or _church_photos_page(request)
 
 
 @app.post("/admin/folders", response_class=HTMLResponse)
-def submit_folder(request: Request, drive_link: str = Form(...), label: str = Form(...)):
-    redirect = auth.require_admin(request)
+async def submit_folder(request: Request):
+    redirect = web.require_church(request)
     if redirect:
         return redirect
+    form = await request.form()
+    return await run_in_threadpool(_add_folder, request, form)
 
-    error = None
-    success = None
 
-    label_clean = label.strip()
-    if not label_clean:
-        error = "Please choose a service date."
-    else:
-        # The form submits an ISO date (YYYY-MM-DD); format it as a
-        # human-readable label matching the watcher's style, e.g.
-        # "10 November 2026". Fall back to the raw value if it doesn't
-        # parse as a date (handles direct POSTs with a plain text label).
+def _add_folder(request: Request, form):
+    admin_id = auth.get_admin_id(request)
+    values, error = web.read_event_form(form, admin_id)
+    values["drive_link"] = (form.get("drive_link") or "").strip()
+    error = error or web.over_event_limit(admin_id)
+    folder_id = None
+    if not error:
         try:
-            from datetime import date as _date
-            parsed = _date.fromisoformat(label_clean)
-            label_clean = f"{parsed.day} {parsed.strftime('%B %Y')}"
-        except ValueError:
-            pass  # keep whatever was submitted
-        try:
-            folder_id = extract_folder_id(drive_link)
-            if database.folder_exists_for_admin(folder_id, auth.get_admin_id(request)):
-                error = "That folder has already been added."
-            else:
-                database.add_folder(folder_id, drive_link.strip(), label_clean, admin_account_id=auth.get_admin_id(request))
-                database.insert_audit_log_v2(
-                    action="folder_added",
-                    detail=f"{label_clean} ({folder_id})",
-                    admin_account_id=auth.get_admin_id(request),
-                )
-                success = f"Folder added as \u201c{label_clean}\u201d. Folder ID: {folder_id}"
+            folder_id = extract_folder_id(values["drive_link"])
         except InvalidDriveFolderLink as e:
             error = str(e)
+    if not error:
+        if database.folder_exists_for_admin(folder_id, admin_id):
+            error = "You've already added that folder."
+        elif database.folder_exists(folder_id):
+            error = "Someone else has already added that folder."
+        else:
+            error = web.drive_folder_problem(folder_id, admin_id)
+    if error:
+        return _church_photos_page(request, values, error, 400)
 
-    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
-    return templates.TemplateResponse(
-        "admin_church.html",
-        {
-            "request": request,
-            "folders": folders,
-            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
-            "error": error,
-            "success": success,
-        },
+    label = format_date(parse_date(values["event_date"]))
+    database.add_folder(
+        folder_id, values["drive_link"], label, admin_account_id=admin_id, church_id=values["church_id"],
+        event_name=values["name"], event_date=values["event_date"], visibility=values["visibility"],
     )
+    database.insert_audit_log_v2(
+        action="folder_added", detail=f"{values['name']}, {label} ({folder_id})", admin_account_id=admin_id
+    )
+    web.flash(request, success=f"{values['name']}, {label} was added. Press Process below to find the faces in it.")
+    return web.go("/admin/church")
 
 
 # ---------------------------------------------------------------------------
 # Ingestion (Phase 2)
 # ---------------------------------------------------------------------------
 
-@app.post("/admin/folders/{folder_id}/process", response_class=HTMLResponse)
+@app.post("/admin/folders/{folder_id}/process")
 def process_folder(request: Request, folder_id: int):
-    redirect = auth.require_admin(request)
+    redirect = web.require_church(request)
     if redirect:
         return redirect
-
-    error = None
-    success = None
-
-    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
+    admin_id = auth.get_admin_id(request)
+    folder = _get_folder_or_404(folder_id, admin_id)
     if folder is None:
-        error = "That folder no longer exists."
+        web.flash(request, error="That folder no longer exists.")
     elif folder["status"] == "processing":
-        error = f"\u201c{folder['label']}\u201d is already processing."
+        web.flash(request, error=f"\u201c{folder['label']}\u201d is already processing.")
     else:
         try:
-            import threading
-            from app import ingestion as _ingestion
-            from app.ingest_queue import RedisControl
-            def _run():
-                control = RedisControl(folder_id=folder_id)
-                _ingestion.process_folder(folder_id, control=control)
-            t = threading.Thread(target=_run, daemon=True)
-            t.start()
+            # Set before the thread starts, so the page that comes back
+            # already shows the progress bar and Pause/Stop buttons.
+            database.update_folder_status(folder_id, "processing")
+            ingest_queue.start_local(folder_id)
         except Exception:
             logger.exception("Couldn't start ingestion for folder id=%s", folder_id)
-            error = "Couldn't start processing."
+            database.update_folder_status(folder_id, "error")
+            web.flash(request, error="Couldn't start processing.")
         else:
             database.insert_audit_log_v2(
-                action="folder_process_started",
-                detail=folder["label"],
-                admin_account_id=auth.get_admin_id(request),
+                action="folder_process_started", detail=folder["label"], admin_account_id=admin_id
             )
-            success = f"Started processing \u201c{folder['label']}\u201d."
-
-    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
-    return templates.TemplateResponse(
-        "admin_church.html",
-        {
-            "request": request,
-            "folders": folders,
-            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
-            "error": error,
-            "success": success,
-        },
-    )
+            web.flash(request, success=f"Started processing \u201c{folder['label']}\u201d.")
+    return web.go("/admin/church")
 
 
 @app.post("/admin/folders/{folder_id}/pause")
@@ -505,6 +518,7 @@ def folder_status(request: Request, folder_id: int):
             "status": folder["status"],
             "processed_count": folder["processed_count"],
             "total_count": folder["total_count"],
+            "failed_count": folder["failed_count"],
         }
     )
 
@@ -529,7 +543,9 @@ def delete_folder(request: Request, folder_id: int):
         error = f"Stop processing \u201c{folder['label']}\u201d before deleting it."
     else:
         label = folder["label"]
+        stored = database.stored_files_for(folder_id=folder_id)
         database.delete_folder(folder_id)
+        web.delete_stored_images(stored)
         database.insert_audit_log_v2(
             action="folder_deleted",
             detail=label,
@@ -540,23 +556,13 @@ def delete_folder(request: Request, folder_id: int):
             f"Run \u201cRecluster all faces\u201d to update people clusters."
         )
 
-    # JSON response for fetch() callers (e.g. the member-facing picker).
     if "application/json" in request.headers.get("accept", ""):
         if error:
             return JSONResponse({"error": error}, status_code=400)
+        web.flash(request, success=success)
         return JSONResponse({"ok": True})
-
-    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
-    return templates.TemplateResponse(
-        "admin_church.html",
-        {
-            "request": request,
-            "folders": folders,
-            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
-            "error": error,
-            "success": success,
-        },
-    )
+    web.flash(request, error=error, success=success)
+    return web.go("/admin/church")
 
 
 @app.get("/admin/audit", response_class=HTMLResponse)
@@ -574,23 +580,15 @@ def admin_audit(request: Request):
         return redirect
     return templates.TemplateResponse(
         "admin_audit.html",
-        {"request": request, "entries": database.list_audit_log_with_actors()},
+        {"request": request, "entries": database.list_audit_log_with_actors(auth.get_admin_id(request))},
     )
 
 
 @app.get("/admin/backup")
 def admin_backup(request: Request):
-    """
-    Download a consistent snapshot of the SQLite database. Uses sqlite3's
-    online backup API (Connection.backup) rather than copying the file
-    directly, since a plain file copy taken mid-write (e.g. while
-    ingestion or clustering is running) can capture a torn, inconsistent
-    snapshot — the backup API produces a correct copy even against a live
-    database. This is a manual/on-demand safety net, not a replacement
-    for a real scheduled backup job in production (e.g. a cron/systemd
-    timer hitting this route, or copying the resulting file to off-box
-    storage) — wire one of those up before relying on this alone.
-    """
+    """Download this organiser's own data as a SQLite file. It holds nobody
+    else's folders, events or faces, and works the same on either database.
+    It doesn't include the photos themselves."""
     redirect = auth.require_admin(request)
     if redirect:
         return redirect
@@ -598,17 +596,15 @@ def admin_backup(request: Request):
     import tempfile
     from datetime import datetime, timezone
 
-    snapshot_path = Path(tempfile.gettempdir()) / f"church_photos_backup_{os.getpid()}.db"
+    fd, tmp_name = tempfile.mkstemp(prefix="church_photos_backup_", suffix=".db")
+    os.close(fd)
+    snapshot_path = Path(tmp_name)
     try:
-        source = sqlite3.connect(database.DB_PATH)
-        dest = sqlite3.connect(snapshot_path)
-        with dest:
-            source.backup(dest)
-        source.close()
-        dest.close()
-    except sqlite3.Error as e:
+        database.export_admin_backup(auth.get_admin_id(request), snapshot_path)
+    except Exception:
         logger.exception("Database backup failed")
-        return JSONResponse({"error": f"Backup failed: {e}"}, status_code=500)
+        snapshot_path.unlink(missing_ok=True)
+        return JSONResponse({"error": "Backup failed. Please try again."}, status_code=500)
 
     database.insert_audit_log_v2(
         action="db_backup_downloaded",
@@ -619,6 +615,7 @@ def admin_backup(request: Request):
         snapshot_path,
         media_type="application/octet-stream",
         filename=f"church_photos_{stamp}.db",
+        background=BackgroundTask(snapshot_path.unlink, missing_ok=True),
     )
 
 
@@ -832,8 +829,11 @@ def admin_unclustered_face(request: Request, face_id: int):
     )
 
 
-FACE_THUMB_CACHE_DIR = Path(BASE_DIR).parent / "data" / "face_thumb_cache"
-UPLOAD_CACHE_DIR = Path(BASE_DIR).parent / "data" / "upload_cache"
+
+
+# Kept by the organiser's own browser only, never by a shared cache, and asked
+# for again after a day so a sign-out or a new account doesn't keep old faces.
+_ADMIN_IMAGE_CACHE = {"Cache-Control": "private, max-age=86400", "Vary": "Cookie"}
 
 
 @app.get("/admin/face/{face_id}/thumb")
@@ -863,14 +863,16 @@ def admin_face_thumbnail(request: Request, face_id: int):
     if redirect:
         return redirect
 
+    # Checked before looking at saved crops: face ids are easy to guess, and a
+    # saved crop must be just as private as a new one.
+    face = database.get_face_with_photo(face_id, admin_account_id=auth.get_admin_id(request))
+    if face is None:
+        return Response(status_code=404)
+
     cache_key = f"{face_id}.jpg"
     cached = object_storage.get(cache_key, local_dir=FACE_THUMB_CACHE_DIR)
     if cached is not None:
-        return Response(
-            content=cached,
-            media_type="image/jpeg",
-            headers={"Cache-Control": "public, max-age=604800, immutable"},
-        )
+        return Response(content=cached, media_type="image/jpeg", headers=_ADMIN_IMAGE_CACHE)
 
     import json
     from io import BytesIO
@@ -880,9 +882,7 @@ def admin_face_thumbnail(request: Request, face_id: int):
     from app.drive_client import download_image_bytes
     from app.face_processing import MAX_DETECTION_DIMENSION
 
-    face = database.get_face_with_photo(face_id, admin_account_id=auth.get_admin_id(request))
-    if face is None or not face["bounding_box"]:
-        # 404 for both missing and not-owned-by-this-admin faces.
+    if not face["bounding_box"]:
         return Response(status_code=404)
 
     try:
@@ -915,18 +915,33 @@ def admin_face_thumbnail(request: Request, face_id: int):
         return Response(
             content=thumb_bytes,
             media_type="image/jpeg",
-            headers={"Cache-Control": "public, max-age=604800, immutable"},
+            headers=_ADMIN_IMAGE_CACHE,
         )
     except Exception as e:
         logger.warning("Failed to build face thumbnail for face %s: %s", face_id, e)
         return Response(status_code=404)
 
 
-def _build_or_get_cached_photo_thumbnail(drive_file_id: str) -> bytes | None:
+
+
+def _resize_photo(raw: bytes, size: str) -> bytes:
+    from io import BytesIO
+
+    from PIL import Image, ImageOps
+
+    # Phones store rotation as metadata, which a re-save drops.
+    img = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
+    img.thumbnail((PHOTO_SIZES[size], PHOTO_SIZES[size]))
+    buf = BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=80)
+    return buf.getvalue()
+
+
+def _build_or_get_cached_photo_thumbnail(drive_file_id: str, size: str = "thumb") -> bytes | None:
     """
     Shared by the admin-only whole-photo thumbnail route and the public,
     token-gated gallery route (Phase 6) — both want the exact same
-    "download from Drive, downscale to 300px, cache, serve" behavior, and
+    "download from Drive, downscale, cache, serve" behavior, and
     keeping one implementation means a caching bug or Drive-error edge
     case only needs fixing once. Returns None (never raises) on any
     failure so both callers can turn that into their own 404 without
@@ -936,26 +951,16 @@ def _build_or_get_cached_photo_thumbnail(drive_file_id: str) -> bytes | None:
     object storage if S3_BUCKET is configured, else local disk under
     THUMB_CACHE_DIR exactly as before that module existed.
     """
-    safe_id = "".join(c for c in drive_file_id if c.isalnum() or c in "-_")
-    cache_key = f"{safe_id}.jpg"
+    cache_key = web.photo_cache_key(drive_file_id, size)
 
     cached = object_storage.get(cache_key, local_dir=THUMB_CACHE_DIR)
     if cached is not None:
         return cached
 
-    from io import BytesIO
-
-    from PIL import Image
-
     from app.drive_client import download_image_bytes
 
     try:
-        raw = download_image_bytes(drive_file_id)
-        img = Image.open(BytesIO(raw))
-        img.thumbnail((300, 300))
-        buf = BytesIO()
-        img.convert("RGB").save(buf, format="JPEG", quality=80)
-        thumb_bytes = buf.getvalue()
+        thumb_bytes = _resize_photo(download_image_bytes(drive_file_id), size)
 
         object_storage.put(cache_key, thumb_bytes, local_dir=THUMB_CACHE_DIR)
 
@@ -975,10 +980,8 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
     its own to load them directly, so <img src="https://drive.google.com/...">
     would just fail.
 
-    Admin-only (auth.require_admin) since this takes a raw Drive file id
-    straight from the URL with no further check — anyone who could guess
-    or enumerate ids could otherwise pull any church photo through this
-    route. The member-facing /find flow never uses this route; it gets
+    Only for the organiser whose folder the photo is in; anyone else gets
+    "not found". The member-facing /find flow never uses this route; it gets
     signed, short-lived tokens instead (see /find/photo/{token} and
     app/tokens.py) that only ever decode back to a photo that specific
     selfie actually matched.
@@ -992,14 +995,48 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
     if redirect:
         return redirect
 
+    if not database.admin_owns_photo(drive_file_id, auth.get_admin_id(request)):
+        return Response(status_code=404)
+
     thumb_bytes = _build_or_get_cached_photo_thumbnail(drive_file_id)
     if thumb_bytes is None:
         return Response(status_code=404)
     return Response(
         content=thumb_bytes,
         media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=604800, immutable"},
+        headers=_ADMIN_IMAGE_CACHE,
     )
+
+
+@app.get("/admin/removals/{request_id}/photo")
+def removal_photo(request: Request, request_id: int):
+    """The photo a guest asked to have removed, for its organiser to see."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    asked = next(
+        (r for r in churches.removal_requests(auth.get_admin_id(request)) if r["id"] == request_id), None
+    )
+    if asked is None:
+        return Response(status_code=404)
+    thumb_bytes = _guest_image(asked["drive_file_id"], "program" if asked["storage_key"] else "drive", "large")
+    if thumb_bytes is None:
+        return Response(status_code=404)
+    return Response(content=thumb_bytes, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
+
+def _guest_image(file_id: str, src: str, size: str) -> bytes | None:
+    """A resized photo, from Drive or from our own storage."""
+    if src != "program":
+        return _build_or_get_cached_photo_thumbnail(file_id, size)
+    original = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
+    if original is None:
+        return None
+    try:
+        return _resize_photo(original, size)
+    except Exception as e:
+        logger.warning("Couldn't resize event photo %s: %s", file_id, e)
+        return original
 
 
 # ---------------------------------------------------------------------------
@@ -1008,17 +1045,17 @@ def admin_photo_thumbnail(request: Request, drive_file_id: str):
 # No auth per spec Section 4 ("no auth for the member-facing selfie flow").
 
 @app.get("/find/photo/{token}")
-def find_photo(token: str, download: int = 0, filename: str = ""):
+def find_photo(token: str, download: int = 0, filename: str = "", size: str = "thumb"):
     """
     Phase 6: the public, token-gated counterpart to /admin/photo/{id}.
     Serves a photo for the member-facing gallery, but only for a token
     /find/capture actually minted for a photo that specific selfie matched
     — a raw, guessable Drive file id is never exposed to the browser (see
-    app/tokens.py for why). An invalid or expired token (tokens live 15
-    minutes) gets a plain 404.
+    app/tokens.py for why). An invalid or expired token (tokens live 2
+    hours) gets a plain 404.
 
     When download=0 (default): returns a 300px thumbnail for fast gallery
-    rendering.
+    rendering, or a 1600px version with size=large for the opened photo.
     When download=1: returns the full-resolution original so the saved file
     is not a thumbnail. The optional ``filename`` query param sets the
     Content-Disposition filename so the browser saves it with the right name.
@@ -1029,6 +1066,8 @@ def find_photo(token: str, download: int = 0, filename: str = ""):
 
     src = photo_ref.get("src", "drive")
     file_id = photo_ref["file_id"]
+    if churches.hidden_files([file_id]):
+        return Response(status_code=404)
 
     if download:
         # Sanitise the caller-supplied filename; fall back to token prefix.
@@ -1059,25 +1098,12 @@ def find_photo(token: str, download: int = 0, filename: str = ""):
             },
         )
 
-    # Thumbnail path (download=0).
-    if src == "program":
-        thumb_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
-        if thumb_bytes is None:
-            return Response(status_code=404)
-        try:
-            from io import BytesIO
-            from PIL import Image
-            img = Image.open(BytesIO(thumb_bytes))
-            img.thumbnail((300, 300))
-            buf = BytesIO()
-            img.convert("RGB").save(buf, format="JPEG", quality=80)
-            thumb_bytes = buf.getvalue()
-        except Exception as e:
-            logger.warning("find_photo: failed to downscale program photo %s: %s", file_id, e)
-    else:
-        thumb_bytes = _build_or_get_cached_photo_thumbnail(file_id)
-        if thumb_bytes is None:
-            return Response(status_code=404)
+    # Gallery thumbnail or opened photo (download=0).
+    if size not in PHOTO_SIZES:
+        size = "thumb"
+    thumb_bytes = _guest_image(file_id, src, size)
+    if thumb_bytes is None:
+        return Response(status_code=404)
 
     return Response(
         content=thumb_bytes,
@@ -1086,38 +1112,153 @@ def find_photo(token: str, download: int = 0, filename: str = ""):
     )
 
 
+REMOVAL_LIMITER = security.RateLimiter(max_requests=20, window_seconds=10 * 60)
+
+
+@app.post("/find/photo/{token}/remove")
+def ask_photo_removal(request: Request, token: str):
+    """A guest asks for a photo of them to be taken down. Only someone whose
+    selfie matched it has a token, so it's hidden straight away; its
+    organiser then removes it for good or puts it back."""
+    allowed, _ = REMOVAL_LIMITER.check(security.client_ip(request))
+    if not allowed:
+        return JSONResponse({"error": "Too many requests. Please wait a few minutes and try again."}, status_code=429)
+    photo_ref = tokens.verify_photo_token(token)
+    if photo_ref is None:
+        return JSONResponse({"error": "This photo link has expired. Take a new selfie and try again."}, status_code=410)
+    organiser_id = churches.hide_photo(photo_ref["file_id"])
+    if organiser_id is not None:
+        database.insert_audit_log_v2(
+            action="photo_removal_asked", detail="A guest asked for a photo to be removed",
+            actor="guest", admin_account_id=organiser_id,
+        )
+    return JSONResponse({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Guests: choose a region, a church, then an event
+# ---------------------------------------------------------------------------
+
+_REMEMBERED_CODES = 10
+
+
+def _can_open(request: Request, event: dict) -> bool:
+    """Whether this visitor may open an event or service. Ids in addresses are
+    easy to guess, so private ones also need the share link, which leaves its
+    code in the visitor's session."""
+    if event["share_code"] in request.session.get("codes", []):
+        return True
+    if auth.get_admin_id(request) is not None and event["admin_account_id"] == auth.get_admin_id(request):
+        return True
+    if event["visibility"] != "public":
+        return False
+    if event["church_id"] is None:
+        return True
+    church = churches.get(event["church_id"])
+    return church is not None and church["status"] == "approved"
+
+
+def _open_program(request: Request, program_id: int) -> dict | None:
+    program = database.get_program(program_id)
+    if program is None or program["status"] != "active" or not _can_open(request, program):
+        return None
+    return program
+
+
+def _open_folder(request: Request, folder_id: int) -> dict | None:
+    folder = database.get_folder(folder_id)
+    if folder is None or folder["status"] != "processed" or not _can_open(request, dict(folder)):
+        return None
+    return dict(folder)
+
+
+def _back_to_church(event: dict) -> str:
+    church = churches.get(event["church_id"]) if event["church_id"] else None
+    return f"/church/{church['id']}" if church and church["status"] == "approved" else "/find"
+
+
 @app.get("/find", response_class=HTMLResponse)
-def find_menu(request: Request):
-    """Member-facing landing menu: choose Photo Finder or Reaction Finder.
-    Kept as a separate page (rather than folding a toggle into one form)
-    per the split requested between the two — Photo Finder is live,
-    Reaction Finder is a stub pointing at docs/REACTION_FINDER.md until
-    it's built."""
-    return templates.TemplateResponse("find_menu.html", {"request": request})
+def find_church(request: Request, country: str | None = None, region: str | None = None, q: str = ""):
+    """Where guests start: pick a country and region, then their church. The
+    last choice is remembered on their device."""
+    remembered = request.session.get("place") or {}
+    if country is None:
+        country, region = remembered.get("country", churches.DEFAULT_COUNTRY), remembered.get("region", "")
+    if country not in churches.places():
+        country = churches.DEFAULT_COUNTRY
+    if region not in churches.regions(country):
+        region = ""
+    request.session["place"] = {"country": country, "region": region}
+
+    my_church = churches.get(request.session["church_id"]) if request.session.get("church_id") else None
+    if my_church and my_church["status"] != "approved":
+        my_church = None
+    found = churches.list_public(country, region, q[:100])
+    return templates.TemplateResponse(
+        "find_menu.html",
+        {
+            "request": request,
+            "countries": churches.countries(),
+            "country": country,
+            "regions": churches.regions(country),
+            "region": region,
+            "search": q[:100],
+            "churches": found[:100],
+            "more": max(0, len(found) - 100),
+            "my_church": my_church,
+            "unassigned": guest_event_list(churches.public_events(None)),
+        },
+    )
 
 
-@app.get("/find/photos", response_class=HTMLResponse)
-def find_photos_page(request: Request):
-    folders = database.list_folders()
-    # Show all folders that have been processed or are currently processing —
-    # pending/error/cancelled folders are excluded since they have no photos yet.
-    ready_folders = [f for f in folders if f["status"] in ("processed", "processing", "paused")]
-    is_admin = auth.get_admin_id(request) is not None
-    return templates.TemplateResponse("find_photos.html", {"request": request, "folders": ready_folders, "is_admin": is_admin})
+@app.get("/church/{church_id}", response_class=HTMLResponse)
+def church_page(request: Request, church_id: int):
+    """A church's public events and services."""
+    church = churches.get(church_id)
+    if church is None or church["status"] != "approved":
+        return _event_unavailable(request)
+    request.session["church_id"] = church_id
+    return templates.TemplateResponse(
+        "events.html",
+        {"request": request, "church": church, "events": guest_event_list(churches.public_events(church_id))},
+    )
+
+
+@app.get("/e/{share_code}")
+def open_share_link(request: Request, share_code: str):
+    """The link or QR code an organiser shares. Opens private events too."""
+    found = churches.find_by_share_code(share_code)
+    if found is None:
+        return _event_unavailable(request)
+    kind, event = found
+    if event["status"] != ("active" if kind == "program" else "processed"):
+        return _event_unavailable(request)
+    codes = [c for c in request.session.get("codes", []) if c != share_code]
+    request.session["codes"] = [share_code, *codes][:_REMEMBERED_CODES]
+    if event["church_id"]:
+        request.session["church_id"] = event["church_id"]
+    return web.go(f"/events/{event['id']}/find" if kind == "program" else f"/find/photos/{event['id']}")
+
+
+@app.get("/find/photos")
+def find_photos_page():
+    return web.go("/find", 302)
 
 
 @app.get("/find/photos/{folder_id}", response_class=HTMLResponse)
 def find_photos_scan(request: Request, folder_id: int):
-    """Scan page for a specific service folder. Linked from the date picker."""
-    folder = database.get_folder(folder_id)
-    if folder is None or folder["status"] != "processed":
-        return RedirectResponse(url="/find/photos", status_code=302)
+    """Scan page for one service, linked from its church's page."""
+    folder = _open_folder(request, folder_id)
+    if folder is None:
+        return _event_unavailable(request)
+    _mark_device(request)
+    label = format_service_label(folder["label"])
     return templates.TemplateResponse("find_photos.html", {
         "request": request,
-        "folders": [],           # hides the date picker
         "folder_id": folder_id,  # tells the capture JS which folder to scope
-        "folder_label": folder["label"],
-        "is_admin": auth.get_admin_id(request) is not None,
+        "folder_label": f"{folder['event_name']}, {label}" if folder["event_name"] not in ("", label) else label,
+        "back_url": _back_to_church(folder),
+        "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
     })
 
 
@@ -1131,29 +1272,90 @@ def find_reactions_page(request: Request):
     return templates.TemplateResponse("find_reactions.html", {"request": request})
 
 
-@app.get("/events", response_class=HTMLResponse)
-def events_list(request: Request):
-    """Public events landing: lists all active programs ordered newest first.
-    No auth required — attendees land here to pick their event before
-    taking a selfie."""
-    programs = database.get_active_programs()
-    return templates.TemplateResponse(
-        "events.html", {"request": request, "programs": programs}
-    )
+@app.get("/events")
+def events_list():
+    return web.go("/find", 302)
 
 
 # ---------------------------------------------------------------------------
 # Event program attendee routes (tasks 7.5, 7.7, 7.8)
 # ---------------------------------------------------------------------------
 
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+async def _read_selfie(request: Request, body: dict):
+    """(face embedding, None) for a usable selfie, or (None, response) saying
+    what to do instead. The picture only ever lives in memory."""
+    allowed, retry_after = _check_scan_limits(request)
+    if not allowed:
+        logger.warning("Selfie rate limit hit for %s", security.client_ip(request))
+        return None, JSONResponse(
+            {
+                "status": "rate_limited",
+                "message": "Too many attempts. Please wait a few minutes and try again.",
+            },
+            status_code=429,
+            headers={"Retry-After": str(int(retry_after) + 1)},
+        )
+
+    def refuse(message: str):
+        return None, JSONResponse({"error": message}, status_code=400)
+
+    data_url = body.get("image")
+    if not isinstance(data_url, str) or "," not in data_url:
+        return refuse("No image received.")
+    header, _, b64_payload = data_url.partition(",")
+    if "image/" not in header:
+        return refuse("Expected an image capture.")
+    try:
+        raw = base64.b64decode(b64_payload, validate=True)
+    except (binascii.Error, ValueError):
+        return refuse("Couldn't read that capture. Try again.")
+    if not raw:
+        return refuse("Empty capture. Try again.")
+    if len(raw) > MAX_SELFIE_BYTES:
+        return refuse("That capture looks too large to be a single frame.")
+
+    try:
+        # In a worker thread, so one scan doesn't freeze the site for everyone.
+        faces = await run_in_threadpool(detect_faces, raw)
+    except ImageDecodeError as e:
+        logger.warning("Selfie capture didn't decode as an image: %s", e)
+        return refuse("Couldn't read that capture. Try again.")
+
+    if not faces:
+        return None, JSONResponse({
+            "status": "no_face",
+            "message": "Didn't spot a face in that frame. Try again with more light, closer to the camera.",
+        })
+    if len(faces) > 1:
+        # Ask for a retake rather than guess which face is the guest's.
+        return None, JSONResponse({
+            "status": "multiple_faces",
+            "message": "Looks like more than one face in frame. Make sure it's just you, then try again.",
+        })
+    return faces[0].embedding, None
+
+
+def _event_unavailable(request: Request):
+    return templates.TemplateResponse("event_unavailable.html", {"request": request}, status_code=404)
+
+
 @app.get("/events/{program_id}/find", response_class=HTMLResponse)
 def event_find(request: Request, program_id: int):
-    """Selfie UI scoped to one event program.  Returns 404 when the program
+    """Selfie UI scoped to one event program.  Shows a "not available" page (404) when the program
     does not exist or is not active so attendees can't scan into inactive
     events."""
-    program = database.get_program(program_id)
-    if program is None or program["status"] != "active":
-        return Response(status_code=404)
+    program = _open_program(request, program_id)
+    if program is None:
+        return _event_unavailable(request)
+    _mark_device(request)
     return templates.TemplateResponse(
         "find_photos.html",
         {
@@ -1162,6 +1364,7 @@ def event_find(request: Request, program_id: int):
             "program_id": program_id,
             "program_name": program["name"],
             "capture_url": f"/events/{program_id}/find/capture",
+            "back_url": _back_to_church(program),
         },
     )
 
@@ -1173,75 +1376,14 @@ async def event_capture(request: Request, program_id: int):
     to the requested program and stores result tokens in the session keyed
     by program_id so the results page can read them without re-running the
     match."""
-    program = database.get_program(program_id)
-    if program is None or program["status"] != "active":
-        return JSONResponse({"error": "Program not found."}, status_code=404)
+    program = _open_program(request, program_id)
+    if program is None:
+        return JSONResponse({"error": "This event isn't available any more."}, status_code=404)
 
-    ip = security.client_ip(request)
-    allowed, retry_after = FIND_CAPTURE_LIMITER.check(ip)
-    if not allowed:
-        logger.warning("events/%s/find/capture rate limit hit for %s", program_id, ip)
-        return JSONResponse(
-            {
-                "status": "rate_limited",
-                "message": "Too many attempts — please wait a few minutes and try again.",
-            },
-            status_code=429,
-            headers={"Retry-After": str(int(retry_after) + 1)},
-        )
-
-    body = await request.json()
-    data_url = body.get("image", "") if isinstance(body, dict) else ""
-
-    if not data_url or "," not in data_url:
-        return JSONResponse({"error": "No image received."}, status_code=400)
-
-    header, _, b64_payload = data_url.partition(",")
-    if "image/" not in header:
-        return JSONResponse({"error": "Expected an image capture."}, status_code=400)
-
-    try:
-        raw = base64.b64decode(b64_payload, validate=True)
-    except (binascii.Error, ValueError):
-        return JSONResponse({"error": "Couldn't read that capture. Try again."}, status_code=400)
-
-    if not raw:
-        return JSONResponse({"error": "Empty capture. Try again."}, status_code=400)
-    if len(raw) > MAX_SELFIE_BYTES:
-        return JSONResponse(
-            {"error": "That capture looks too large to be a single frame."},
-            status_code=400,
-        )
-
-    try:
-        faces = detect_faces(raw)
-    except ImageDecodeError as e:
-        logger.warning("Event selfie capture didn't decode as an image: %s", e)
-        return JSONResponse(
-            {"error": "Couldn't read that capture. Try again."}, status_code=400
-        )
-
-    if not faces:
-        return JSONResponse(
-            {
-                "status": "no_face",
-                "message": "Didn't spot a face in that frame — try again with more light, closer to the camera.",
-            }
-        )
-    if len(faces) > 1:
-        return JSONResponse(
-            {
-                "status": "multiple_faces",
-                "message": "Looks like more than one face in frame — make sure it's just you, then try again.",
-            }
-        )
-
-    logger.info(
-        "Event capture (program_id=%d, %d bytes), 1 face detected — matching.",
-        program_id, len(raw),
-    )
-
-    matched = matching.find_matching_photos_scoped(faces[0].embedding, program_id)
+    embedding, refusal = await _read_selfie(request, await _json_body(request))
+    if refusal:
+        return refusal
+    matched = await run_in_threadpool(matching.find_matching_photos_scoped, embedding, program_id)
 
     if not matched:
         return JSONResponse(
@@ -1251,10 +1393,11 @@ async def event_capture(request: Request, program_id: int):
             }
         )
 
-    # Store photo refs in session so the results page can build a download
-    # token without re-running the match.
-    session_refs = [{"file_id": p.storage_key, "src": "program"} for p in matched]
-    request.session[f"event_results_{program_id}"] = session_refs
+    # Remember the matches for the results page. The session is a cookie
+    # with a 4 KB limit, so keep only photo ids, and only the latest event.
+    for key in [k for k in request.session if k.startswith("event_results_")]:
+        del request.session[key]
+    request.session[f"event_results_{program_id}"] = [p.photo_id for p in matched]
 
     return JSONResponse(
         {
@@ -1273,30 +1416,26 @@ async def event_capture(request: Request, program_id: int):
 
 @app.get("/events/{program_id}/results", response_class=HTMLResponse)
 def event_results(request: Request, program_id: int):
-    """Results page for an event selfie scan.  Reads signed photo refs from
-    the session (written by event_capture) and renders thumbnails plus a
-    "Download all" ZIP link."""
-    program = database.get_program(program_id)
+    """Results page for an event selfie scan. Reads the matched photo ids
+    from the session (written by event_capture) and renders the gallery."""
+    program = _open_program(request, program_id)
     if program is None:
-        return Response(status_code=404)
+        return _event_unavailable(request)
 
-    session_refs = request.session.get(f"event_results_{program_id}", [])
-
-    download_url = None
-    if session_refs:
-        download_token = tokens.sign_download_token(session_refs, context_label=program["name"])
-        download_url = f"/download/{download_token}"
+    # Older cookies hold dicts instead of ids; those just need a new scan.
+    photo_ids = [
+        i for i in request.session.get(f"event_results_{program_id}", []) if isinstance(i, int)
+    ]
+    storage_keys = database.get_program_storage_keys(program_id, photo_ids)
 
     return templates.TemplateResponse(
         "event_results.html",
         {
             "request": request,
             "program": program,
-            "photo_tokens": [
-                tokens.sign_photo_token(ref["file_id"], src=ref.get("src", "program"))
-                for ref in session_refs
-            ],
-            "download_url": download_url,
+            "back_url": _back_to_church(program),
+            "photo_tokens": [tokens.sign_photo_token(key, src="program") for key in storage_keys],
+            "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
         },
     )
 
@@ -1315,51 +1454,94 @@ def bulk_download(token: str):
     Photos that cannot be fetched are silently skipped (logged as warnings)
     so a single unavailable photo never breaks the whole download.
     """
-    import io
-    import re
-    import zipfile
-    from datetime import date
-
-    from app.drive_client import download_image_bytes
-
     payload = tokens.verify_download_token(token)
     if not payload:
         return Response(status_code=403)
+    return _zip_response(payload.get("refs", []), payload.get("label", "photos"))
 
-    refs = payload.get("refs", [])
-    label = payload.get("label", "photos")
 
-    # Sanitize label: keep alphanumeric, spaces, hyphens; collapse runs of
-    # whitespace to a single underscore so the filename is shell-friendly.
-    safe_label = re.sub(r"[^\w\s-]", "", label, flags=re.UNICODE)
-    safe_label = re.sub(r"\s+", "_", safe_label.strip()) or "photos"
+class _ZipSink:
+    """Write-only target for zipfile that hands bytes over as they come."""
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+    def __init__(self):
+        self._chunks: list[bytes] = []
+
+    def write(self, data) -> int:
+        self._chunks.append(bytes(data))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def take(self) -> bytes:
+        data = b"".join(self._chunks)
+        self._chunks.clear()
+        return data
+
+
+def _zip_stream(refs: list[dict], base_name: str):
+    """Yields a ZIP one photo at a time, so a big download starts right
+    away and never holds more than one photo in memory."""
+    import zipfile
+
+    sink = _ZipSink()
+    missing = 0
+    # Photos are already compressed, so they're stored as they are.
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:
         for i, ref in enumerate(refs, 1):
             try:
-                src = ref.get("src", "drive")
-                if src == "drive":
+                if ref.get("src", "drive") == "drive":
+                    from app.drive_client import download_image_bytes
+
                     data = download_image_bytes(ref["file_id"])
                 else:
-                    # Program photo — prefer storage_key; fall back to file_id
-                    # (older tokens may carry only file_id for program refs).
-                    key = ref.get("storage_key") or ref["file_id"]
-                    data = object_storage.get(key, local_dir=UPLOAD_CACHE_DIR)
+                    data = object_storage.get(
+                        ref.get("storage_key") or ref["file_id"], local_dir=UPLOAD_CACHE_DIR
+                    )
                     if data is None:
-                        raise FileNotFoundError(f"Object not found: {key}")
-                zf.writestr(f"{safe_label}_{i:03d}.jpg", data)
-            except Exception:
-                logger.warning("bulk_download: skipping unavailable photo ref=%s", ref.get("file_id") or ref.get("storage_key"))
+                        raise FileNotFoundError("photo not in storage")
+            except Exception as e:
+                missing += 1
+                logger.warning("ZIP download: skipping unavailable photo: %s", e)
+                continue
+            zf.writestr(f"{base_name}_{i:03d}.jpg", data)
+            yield sink.take()
+        if missing:
+            zf.writestr(
+                "MISSING_PHOTOS.txt",
+                f"{missing} of {len(refs)} photo(s) couldn't be fetched. Please try again later.\n",
+            )
+    yield sink.take()
 
-    buf.seek(0)
-    today = date.today().isoformat()
-    filename = f"{safe_label}_{today}.zip"
-    return Response(
-        content=buf.read(),
+
+def _zip_response(refs: list[dict], label: str) -> StreamingResponse:
+    hidden = churches.hidden_files([r["file_id"] for r in refs])
+    refs = [r for r in refs if r["file_id"] not in hidden]
+    import re
+
+    # ASCII only: the name goes into an HTTP header.
+    base_name = re.sub(r"[^A-Za-z0-9\s-]", "", label)
+    base_name = re.sub(r"\s+", "_", base_name.strip()) or "photos"
+    return StreamingResponse(
+        _zip_stream(refs, base_name),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{base_name}.zip"',
+            "Cache-Control": "private, no-store",
+        },
     )
+
+
+@app.post("/find/download.zip")
+def find_download_zip(photo_tokens: str = Form(...), label: str = Form("photos")):
+    """"Download all" on the results pages. A form post (not a link), since
+    a few hundred signed tokens are too long for a URL. Only photos whose
+    token is still valid are included."""
+    refs = [tokens.verify_photo_token(t) for t in photo_tokens.split()[: matching.MAX_MATCHED_PHOTOS]]
+    refs = [r for r in refs if r is not None]
+    if not refs:
+        return Response("These download links have expired. Please scan again.", status_code=410)
+    return _zip_response(refs, label)
 
 
 @app.post("/find/download")
@@ -1408,93 +1590,32 @@ async def find_capture(request: Request):
     Phase 5: receives one captured video frame from the /find page,
     validates it (same checks as the Phase 4 stub), then runs real
     matching: detect a face in the frame, embed it, compare against every
-    current cluster centroid, and return the matched photos (if any).
+    face in the chosen service, and return the matched photos (if any).
 
-    Body: {"image": "data:image/jpeg;base64,...."}
+    Body: {"image": "data:image/jpeg;base64,....", "folder_id": 12}
 
     Nothing about the selfie — not the image bytes, not the embedding — is
     written to the DB or disk anywhere in this path. `raw` and the
     embedding derived from it only ever live in this request's memory.
 
-    Rate-limited per client IP (see security.RateLimiter): this is the
+    Rate-limited per device and per network (see _check_scan_limits): this is the
     one unauthenticated route that runs real, non-trivial face-detection
     work, so it's the obvious target for either abuse (hammering it to
     find out who's in the photo library) or simple resource exhaustion.
     """
-    ip = security.client_ip(request)
-    allowed, retry_after = FIND_CAPTURE_LIMITER.check(ip)
-    if not allowed:
-        logger.warning("find/capture rate limit hit for %s", ip)
-        return JSONResponse(
-            {
-                "status": "rate_limited",
-                "message": "Too many attempts — please wait a few minutes and try again.",
-            },
-            status_code=429,
-            headers={"Retry-After": str(int(retry_after) + 1)},
-        )
-
-    body = await request.json()
-    data_url = body.get("image", "") if isinstance(body, dict) else ""
-    folder_id_raw = body.get("folder_id") if isinstance(body, dict) else None
+    body = await _json_body(request)
     try:
-        folder_id = int(folder_id_raw) if folder_id_raw is not None else None
+        folder_id = int(body.get("folder_id"))
     except (TypeError, ValueError):
         folder_id = None
+    # Always one service: a search across every church isn't possible.
+    if folder_id is None or _open_folder(request, folder_id) is None:
+        return JSONResponse({"error": "These photos aren't available any more."}, status_code=404)
 
-    if not data_url or "," not in data_url:
-        return JSONResponse({"error": "No image received."}, status_code=400)
-
-    header, _, b64_payload = data_url.partition(",")
-    if "image/" not in header:
-        return JSONResponse({"error": "Expected an image capture."}, status_code=400)
-
-    try:
-        raw = base64.b64decode(b64_payload, validate=True)
-    except (binascii.Error, ValueError):
-        return JSONResponse({"error": "Couldn't read that capture. Try again."}, status_code=400)
-
-    if not raw:
-        return JSONResponse({"error": "Empty capture. Try again."}, status_code=400)
-    if len(raw) > MAX_SELFIE_BYTES:
-        return JSONResponse(
-            {"error": "That capture looks too large to be a single frame."},
-            status_code=400,
-        )
-
-    try:
-        faces = detect_faces(raw)
-    except ImageDecodeError as e:
-        logger.warning("Selfie capture didn't decode as an image: %s", e)
-        return JSONResponse(
-            {"error": "Couldn't read that capture. Try again."}, status_code=400
-        )
-
-    if not faces:
-        return JSONResponse(
-            {
-                "status": "no_face",
-                "message": "Didn't spot a face in that frame — try again with more light, closer to the camera.",
-            }
-        )
-    if len(faces) > 1:
-        # Ambiguous which face is "you" — ask for a retake rather than
-        # guessing (e.g. picking the largest box), consistent with
-        # favoring precision over recall per spec Section 7.
-        return JSONResponse(
-            {
-                "status": "multiple_faces",
-                "message": "Looks like more than one face in frame — make sure it's just you, then try again.",
-            }
-        )
-
-    logger.info("Received selfie capture (%d bytes), 1 face detected — matching.", len(raw))
-
-    matched_photos = (
-        matching.find_matching_photos_by_folder(faces[0].embedding, folder_id)
-        if folder_id is not None
-        else matching.find_matching_photos(faces[0].embedding)
-    )
+    embedding, refusal = await _read_selfie(request, body)
+    if refusal:
+        return refusal
+    matched_photos = await run_in_threadpool(matching.find_matching_photos_by_folder, embedding, folder_id)
 
     if not matched_photos:
         return JSONResponse(
@@ -1515,7 +1636,7 @@ async def find_capture(request: Request):
                     # rather than the raw Drive file id (see /find/photo).
                     "thumb_url": f"/find/photo/{tokens.sign_photo_token(p.drive_file_id)}",
                     "drive_view_url": DRIVE_VIEW_URL.format(file_id=p.drive_file_id),
-                    "folder_label": p.folder_label,
+                    "folder_label": format_service_label(p.folder_label),
                 }
                 for p in matched_photos
             ],
@@ -1531,96 +1652,164 @@ async def find_capture(request: Request):
 # Admin events dashboard and program management (tasks 12.1-12.4, 13.1)
 # ---------------------------------------------------------------------------
 
-@app.get("/admin/events", response_class=HTMLResponse)
-def admin_events_dashboard(request: Request):
-    """Event admin dashboard: lists all programs with name, status, photo
-    count, and created date. Linked from the admin nav header."""
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
-    programs = database.get_active_programs()
-    # Also fetch this admin's programs (active and inactive).
-    all_programs = _admin_programs(auth.get_admin_id(request))
+def _events_page(
+    request: Request, *, form: bool = False, values: dict | None = None, error: str | None = None,
+    duplicate: dict | None = None, status_code: int = 200,
+):
+    admin_id = auth.get_admin_id(request)
+    message = web.take_flash(request)
     return templates.TemplateResponse(
         "admin_events.html",
         {
             "request": request,
-            "programs": all_programs,
-            "error": None,
-            "success": None,
+            "programs": database.list_admin_programs(admin_id),
+            "show_new_form": form,
+            "churches": churches.joined(admin_id),
+            "values": values or {},
+            "duplicate": duplicate,
+            "today": _today(),
+            "error": error or message["error"],
+            "success": message["success"],
         },
+        status_code=status_code,
     )
+
+
+@app.get("/admin/events", response_class=HTMLResponse)
+def admin_events_dashboard(request: Request):
+    return web.require_church(request) or _events_page(request)
 
 
 @app.get("/admin/events/programs/new", response_class=HTMLResponse)
 def new_program_form(request: Request):
-    """Form to create a new event program."""
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
-    return templates.TemplateResponse(
-        "admin_events.html",
-        {
-            "request": request,
-            "programs": _admin_programs(auth.get_admin_id(request)),
-            "show_new_form": True,
-            "error": None,
-            "success": None,
-        },
-    )
+    return web.require_church(request) or _events_page(request, form=True)
 
 
 @app.post("/admin/events/programs/new", response_class=HTMLResponse)
 async def create_program(request: Request):
-    """Create a new event program, then redirect to its detail page."""
-    redirect = auth.require_admin(request)
+    """Create an event, then go to its page to upload photos."""
+    redirect = web.require_church(request)
     if redirect:
         return redirect
     admin_id = auth.get_admin_id(request)
     form = await request.form()
-    name = (form.get("name") or "").strip()
-    if not name:
-        return templates.TemplateResponse(
-            "admin_events.html",
-            {
-                "request": request,
-                "programs": _admin_programs(admin_id),
-                "show_new_form": True,
-                "error": "Program name is required.",
-                "success": None,
-            },
-            status_code=400,
-        )
-    program_id = database.insert_program(name, admin_account_id=admin_id)
-    database.insert_audit_log_v2(
-        action="program_created",
-        detail=name,
-        admin_account_id=admin_id,
+    values, error = web.read_event_form(form, admin_id)
+    error = error or web.over_event_limit(admin_id)
+    if error:
+        return _events_page(request, form=True, values=values, error=error, status_code=400)
+    if not form.get("create_anyway"):
+        duplicate = churches.find_same_event(values["church_id"], values["name"], values["event_date"])
+        if duplicate:
+            duplicate["mine"] = duplicate["admin_account_id"] == admin_id
+            return _events_page(request, form=True, values=values, duplicate=duplicate, status_code=409)
+    program_id = database.insert_program(
+        values["name"], admin_account_id=admin_id, church_id=values["church_id"],
+        event_date=values["event_date"], visibility=values["visibility"],
     )
-    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
-    return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
+    database.insert_audit_log_v2(action="program_created", detail=values["name"], admin_account_id=admin_id)
+    return web.go(f"/admin/events/programs/{program_id}")
 
 
-@app.get("/admin/events/programs/{program_id}", response_class=HTMLResponse)
-def program_detail(request: Request, program_id: int):
-    """Program detail page: photo count, status toggle, and photo upload widget."""
-    redirect = auth.require_admin(request)
+async def _save_event(request: Request, kind: str, event: dict, page: str):
+    """Change an event's or service's name, date or who can find it."""
+    admin_id = auth.get_admin_id(request)
+    form = dict(await request.form())
+    if event["church_id"] in {c["id"] for c in churches.joined(admin_id)}:
+        form.setdefault("church_id", event["church_id"])
+    values, error = web.read_event_form(form, admin_id, consent_needed=False)
+    if error:
+        web.flash(request, error=error)
+    else:
+        churches.update_event(
+            kind, event["id"], values["name"], values["event_date"], values["visibility"],
+            label=format_date(parse_date(values["event_date"])),
+        )
+        database.insert_audit_log_v2(
+            action="event_edited", detail=f"{values['name']} ({values['visibility']})", admin_account_id=admin_id
+        )
+        web.flash(request, success="Saved.")
+    return web.go(page)
+
+
+@app.get("/admin/folders/{folder_id}", response_class=HTMLResponse)
+def folder_detail(request: Request, folder_id: int):
+    """One service: its details, share link and QR code."""
+    redirect = web.require_church(request)
+    if redirect:
+        return redirect
+    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
+    if folder is None:
+        return Response(status_code=404)
+    parsed = parse_date(folder["label"])
+    return templates.TemplateResponse(
+        "admin_folder_detail.html",
+        {
+            "request": request,
+            "folder": folder,
+            "church": churches.get(folder["church_id"]) if folder["church_id"] else None,
+            "event_date": folder["event_date"] or (parsed.isoformat() if parsed else ""),
+            "today": _today(),
+            "share": web.share_details(request, folder["share_code"]),
+            **web.take_flash(request),
+        },
+    )
+
+
+@app.post("/admin/folders/{folder_id}/edit")
+async def edit_folder(request: Request, folder_id: int):
+    redirect = web.require_church(request)
+    if redirect:
+        return redirect
+    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
+    if folder is None:
+        return Response(status_code=404)
+    return await _save_event(request, "folder", dict(folder), f"/admin/folders/{folder_id}")
+
+
+@app.post("/admin/events/programs/{program_id}/edit")
+async def edit_program(request: Request, program_id: int):
+    redirect = web.require_church(request)
     if redirect:
         return redirect
     program = _get_program_or_404(program_id, auth.get_admin_id(request))
     if program is None:
         return Response(status_code=404)
-    flash_error = request.session.pop(f"program_{program_id}_error", None)
-    flash_success = request.session.pop(f"program_{program_id}_success", None)
+    return await _save_event(request, "program", program, f"/admin/events/programs/{program_id}")
+
+
+@app.get("/admin/events/programs/{program_id}", response_class=HTMLResponse)
+def program_detail(request: Request, program_id: int):
+    """Program detail page: photo count, status toggle, and photo upload widget."""
+    redirect = web.require_church(request)
+    if redirect:
+        return redirect
+    program = _get_program_or_404(program_id, auth.get_admin_id(request))
+    if program is None:
+        return Response(status_code=404)
     return templates.TemplateResponse(
         "admin_program_detail.html",
         {
             "request": request,
             "program": program,
-            "error": flash_error,
-            "success": flash_success,
+            "church": churches.get(program["church_id"]) if program["church_id"] else None,
+            "today": _today(),
+            "share": web.share_details(request, program["share_code"]),
+            "progress": event_faces.progress(program_id),
+            "max_photos": MAX_PHOTOS_PER_PROGRAM,
+            "max_photo_mb": MAX_PHOTO_SIZE // (1024 * 1024),
+            **web.take_flash(request),
         },
     )
+
+
+@app.get("/admin/events/programs/{program_id}/status")
+def program_status(request: Request, program_id: int):
+    """How far face detection has got, for the event page's progress bar."""
+    if not auth.is_signed_in_admin(request):
+        return JSONResponse({"error": "Please sign in again."}, status_code=401)
+    if _get_program_or_404(program_id, auth.get_admin_id(request)) is None:
+        return JSONResponse({"error": "Not found."}, status_code=404)
+    return JSONResponse(event_faces.progress(program_id))
 
 
 @app.post("/admin/events/programs/{program_id}/toggle")
@@ -1640,7 +1829,6 @@ def toggle_program_status(request: Request, program_id: int):
         detail=f"{program['name']} \u2192 {new_status}",
         admin_account_id=admin_id,
     )
-    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
     return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
 
 
@@ -1651,14 +1839,9 @@ def delete_program(request: Request, program_id: int):
     admin_id = auth.get_admin_id(request)
     program = _get_program_or_404(program_id, admin_id)
     if program is None: return Response(status_code=404)
-    import shutil
-    upload_dir = UPLOAD_CACHE_DIR / f"programs/{program_id}"
-    if upload_dir.exists(): shutil.rmtree(upload_dir, ignore_errors=True)
-    with database.get_connection() as conn:
-        conn.execute("DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE program_id=?)", (program_id,))
-        conn.execute("DELETE FROM photos WHERE program_id=?", (program_id,))
-        conn.execute("DELETE FROM programs WHERE id=?", (program_id,))
-        conn.commit()
+    stored = database.stored_files_for(program_id=program_id)
+    database.delete_program(program_id)
+    web.delete_stored_images(stored)
     database.insert_audit_log_v2(action="program_deleted", detail=program["name"], admin_account_id=admin_id)
     return RedirectResponse(url="/admin/events", status_code=303)
 
@@ -1669,109 +1852,62 @@ MAX_PHOTOS_PER_PROGRAM = int(os.environ.get("MAX_PHOTOS_PER_PROGRAM", 1000))
 
 @app.post("/admin/events/programs/{program_id}/upload")
 async def upload_photos(request: Request, program_id: int):
-    """Upload photos to an event program. Runs face detection on each
-    file and stores it in Object Storage, then inserts photo and face
-    rows. Rejects the entire batch before writing if the program is
-    already at or near its photo cap; individual files over the size
-    limit are skipped while the rest proceed."""
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
+    """Store a batch of photos for an event. The page sends them a few at a
+    time; finding faces happens afterwards, in event_faces."""
+    if not auth.is_signed_in_admin(request):
+        return JSONResponse({"error": "You've been signed out. Sign in again, then upload."}, status_code=401)
     admin_id = auth.get_admin_id(request)
-
     program = _get_program_or_404(program_id, admin_id)
     if program is None:
-        return Response(status_code=404)
-
-    import uuid as _uuid
+        return JSONResponse({"error": "That event no longer exists."}, status_code=404)
+    if program["church_id"] not in {c["id"] for c in churches.joined(admin_id)}:
+        return JSONResponse({"error": "You no longer have access to this event's church."}, status_code=403)
 
     form = await request.form()
-    files = form.getlist("photos")
-
-    # Reject the entire batch if uploading would exceed the cap.
-    if program["photo_count"] + len(files) > MAX_PHOTOS_PER_PROGRAM:
+    files = [f for f in form.getlist("photos") if getattr(f, "filename", None)]
+    if not files:
+        return JSONResponse({"error": "No photos were received."}, status_code=400)
+    room = MAX_PHOTOS_PER_PROGRAM - program["photo_count"]
+    if len(files) > room:
         return JSONResponse(
-            {
-                "error": (
-                    f"Upload would exceed the {MAX_PHOTOS_PER_PROGRAM}-photo limit. "
-                    f"Current count: {program['photo_count']}."
-                )
-            },
+            {"error": f"An event can hold {MAX_PHOTOS_PER_PROGRAM} photos, and this one has room for {max(0, room)} more."},
             status_code=400,
         )
 
-    accepted = 0
-    skipped = 0
-    errors: list[str] = []
-
+    accepted, errors = 0, []
     for upload in files:
-        filename = getattr(upload, "filename", None) or "photo.jpg"
-        try:
-            data = await upload.read()
-        except Exception as e:
-            logger.warning("upload_photos: failed to read file %s: %s", filename, e)
-            errors.append(f"{filename}: could not read file")
-            skipped += 1
-            continue
+        problem = await run_in_threadpool(_store_event_photo, program_id, upload)
+        if problem:
+            errors.append(f"{upload.filename}: {problem}")
+        else:
+            accepted += 1
+    if accepted:
+        event_faces.wake(UPLOAD_CACHE_DIR)
+        database.insert_audit_log_v2(
+            action="photos_uploaded", detail=f"{program['name']}: {accepted} photo(s)", admin_account_id=admin_id
+        )
+    return JSONResponse({"accepted": accepted, "skipped": len(errors), "errors": errors})
 
-        if len(data) > MAX_PHOTO_SIZE:
-            limit_mb = MAX_PHOTO_SIZE // (1024 * 1024)
-            msg = f"{filename}: exceeds {limit_mb} MB limit"
-            logger.warning("upload_photos: %s", msg)
-            errors.append(msg)
-            skipped += 1
-            continue
 
-        content_type = getattr(upload, "content_type", None) or "image/jpeg"
-
-        # Build a unique storage key for this program photo.
-        safe_name = "".join(c for c in filename if c.isalnum() or c in "-_.")
-        storage_key = f"programs/{program_id}/{_uuid.uuid4().hex}_{safe_name}"
-
-        # Persist to Object Storage (local disk fallback when S3_BUCKET unset).
-        object_storage.put(storage_key, data, local_dir=UPLOAD_CACHE_DIR, content_type=content_type)
-
-        # Insert photo row.
-        photo_id = database.insert_program_photo(program_id=program_id, storage_key=storage_key)
-
-        # Run face detection; ImageDecodeError means the bytes aren't a
-        # valid image — still accepted as a photo record, just no face rows.
-        try:
-            from app.face_processing import embedding_to_blob
-            detected = detect_faces(data)
-            for face in detected:
-                import json as _json
-                database.add_face(
-                    photo_id=photo_id,
-                    embedding=embedding_to_blob(face.embedding),
-                    bounding_box=_json.dumps(list(face.bounding_box)),
-                )
-        except ImageDecodeError:
-            logger.warning("upload_photos: face detection failed for %s — not an image?", filename)
-        except Exception as e:
-            logger.warning("upload_photos: face detection error for %s: %s", filename, e)
-
+def _store_event_photo(program_id: int, upload) -> str | None:
+    """Save one uploaded photo. Returns why it was skipped, if it was."""
+    data = upload.file.read(MAX_PHOTO_SIZE + 1)
+    if len(data) > MAX_PHOTO_SIZE:
+        return f"bigger than {MAX_PHOTO_SIZE // (1024 * 1024)} MB"
+    if not (upload.content_type or "").startswith("image/") or not data:
+        return "not a photo"
+    safe_name = "".join(c for c in upload.filename if c.isalnum() or c in "-_.")[-80:]
+    storage_key = f"programs/{program_id}/{uuid.uuid4().hex}_{safe_name}"
+    try:
+        if not object_storage.put(storage_key, data, local_dir=UPLOAD_CACHE_DIR, content_type=upload.content_type):
+            return "couldn't be saved, please try again"
+        database.insert_program_photo(program_id=program_id, storage_key=storage_key, faces_status="pending")
         database.increment_photo_count(program_id)
-        accepted += 1
-
-    database.insert_audit_log_v2(
-        action="photos_uploaded",
-        detail=f"program={program_id} accepted={accepted} skipped={skipped}",
-        admin_account_id=admin_id,
-    )
-
-    if errors:
-        request.session[f"program_{program_id}_error"] = (
-            f"Uploaded {accepted} photo(s). "
-            f"{skipped} skipped: {'; '.join(errors[:5])}"
-            + (" (and more)" if len(errors) > 5 else "")
-        )
-    else:
-        request.session[f"program_{program_id}_success"] = (
-            f"Uploaded {accepted} photo(s) successfully."
-        )
-    if request.headers.get("x-requested-with") == "XMLHttpRequest": return JSONResponse({"accepted": accepted, "skipped": skipped})
-    return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
+    except Exception:
+        logger.exception("Couldn't store an uploaded photo for program id=%s", program_id)
+        object_storage.delete(storage_key, local_dir=UPLOAD_CACHE_DIR)
+        return "couldn't be saved, please try again"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1797,18 +1933,9 @@ def recluster(request: Request):
             f"Reclustered {summary['faces']} faces into {summary['clusters']} "
             f"people ({summary['unclustered']} not yet grouped)."
         )
-    except Exception as e:
-        logging.getLogger(__name__).exception("Clustering failed")
-        error = f"Clustering failed: {e}"
+    except Exception:
+        logger.exception("Clustering failed")
+        error = "Grouping people didn't work. Please try again."
 
-    folders = database.list_folders(admin_account_id=auth.get_admin_id(request))
-    return templates.TemplateResponse(
-        "admin_church.html",
-        {
-            "request": request,
-            "folders": folders,
-            "cluster_count": database.count_clusters(admin_account_id=auth.get_admin_id(request)),
-            "error": error,
-            "success": success,
-        },
-    )
+    web.flash(request, error=error, success=success)
+    return web.go("/admin/church")

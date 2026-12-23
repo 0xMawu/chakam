@@ -1,0 +1,12 @@
+{# Who can find these photos. Set visibility before including it. #}
+        <fieldset class="field choices">
+          <legend>Who can find these photos?</legend>
+          <label class="choice">
+            <input type="radio" name="visibility" value="private"{{ " checked" if visibility != "public" }}>
+            <span><strong>Only people with the link</strong><br>You share a link or QR code with those who were there.</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="visibility" value="public"{{ " checked" if visibility == "public" }}>
+            <span><strong>Anyone who picks this church</strong><br>Listed on your church's page once the church is approved.</span>
+          </label>
+        </fieldset>

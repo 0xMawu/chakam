@@ -24,11 +24,14 @@ _DOWNLOAD_SALT = "bulk-download-gallery"
 # Long enough to cover an admin/member actually browsing the results of a
 # single /find visit, short enough that a token that leaked (e.g. via a
 # shared screenshot URL) doesn't stay valid for long.
-_MAX_AGE_SECONDS = 15 * 60
+_MAX_AGE_SECONDS = 2 * 60 * 60
 
-# Download tokens are valid for 1 hour — enough time to initiate a ZIP
+# Download tokens are valid for 2 hours — enough time to initiate a ZIP
 # download after navigating the results page.
-_DOWNLOAD_MAX_AGE_SECONDS = 60 * 60
+_DOWNLOAD_MAX_AGE_SECONDS = 2 * 60 * 60
+
+# Shown to the results pages so they can say when links have expired.
+LINK_LIFETIME_SECONDS = _MAX_AGE_SECONDS
 
 _serializer = URLSafeTimedSerializer(_SECRET, salt=_SALT)
 _download_serializer = URLSafeTimedSerializer(_SECRET, salt=_DOWNLOAD_SALT)
@@ -74,7 +77,7 @@ def verify_photo_token(token: str) -> dict | None:
 
 
 def sign_download_token(photo_refs: list, context_label: str) -> str:
-    """Sign a 1-hour token authorising a ZIP download of ``photo_refs``.
+    """Sign a 2-hour token authorising a ZIP download of ``photo_refs``.
 
     ``photo_refs`` is a list of dicts, each with at least ``file_id`` and
     ``src`` keys, e.g. ``[{"file_id": "abc123", "src": "drive"}, ...]``.

@@ -16,51 +16,11 @@
     .progress-bar-fill { height: 100%; border-radius: 99px; background: var(--primary, #fc75b4); width: 0%; transition: width .25s ease; }
     .progress-label { font-size: 13px; color: var(--muted-foreground); display: flex; justify-content: space-between; gap: 12px; }
     .progress-label strong { color: var(--foreground); }
-    .processing-pulse { display: none; align-items: center; gap: 10px; margin-top: 14px; font-size: 13px; color: var(--muted-foreground); }
-    .processing-pulse.visible { display: flex; }
-    .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary, #fc75b4); animation: pulse 1.2s ease-in-out infinite; }
-    @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.7)} }
   </style>
 </head>
 <body>
-  <header class="site-header">
-    <div class="site-header-inner">
-      <a href="/" class="brand" aria-label="chakam home">
-        <img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28">
-        <img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true">
-      </a>
-      <div class="nav-end">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode">
-          <svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-          <svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        </button>
-        <button type="button" class="nav-burger" id="navBurger" aria-label="Open menu" aria-expanded="false" aria-controls="navDrawer">
-          <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-    </div>
-  </header>
-  <div class="nav-drawer-overlay" id="navOverlay" aria-hidden="true"></div>
-  <nav class="nav-drawer" id="navDrawer" aria-label="Site navigation">
-    <div class="nav-drawer-head">
-      <a href="/" class="brand"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="110" height="25"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="110" height="25" aria-hidden="true"></a>
-      <button type="button" class="nav-drawer-close" id="navClose" aria-label="Close menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="nav-drawer-body">
-      <a href="/admin/church" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 7 4 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9l4-2"/><path d="M14 22v-4a2 2 0 0 0-4 0v4"/><path d="M18 22V5l-6-3-6 3v17"/></svg></span>Church photos</a>
-      <a href="/admin/events" class="nav-item is-active"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>Event photos</a>
-      <a href="/admin/clusters" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M8 12h8M16 6l-6 4.5M16 18l-6-4.5"/></svg></span>People clusters</a>
-      <a href="/admin/audit" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>Audit log</a>
-    </div>
-    <div class="nav-drawer-footer">
-      <form method="post" action="/admin/logout">
-        <button type="submit" class="nav-logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>Log out</button>
-      </form>
-    </div>
-  </nav>
-    </div>
-  </header>
+  {% set nav_active = 'events' %}
+  {% include '_admin_nav.html' %}
 
   <main class="page page-form" style="max-width:48rem">
 
@@ -69,52 +29,20 @@
       Back to Event Photos
     </a>
 
-    {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
-    {% if success %}<div class="notice success">{{ success }}</div>{% endif %}
+    {% include "_messages.html" %}
 
     <div class="page-head">
-      <span class="eyebrow">Event Program</span>
+      <span class="eyebrow">Event photos</span>
       <div class="title-row">
         <h1>{{ program.name }}</h1>
-        <span class="badge {{ program.status }}">{{ program.status }}</span>
+        <span class="badge {{ program.status }}">{{ program.status | capitalize }}</span>
       </div>
-    </div>
-
-    <!-- Overview -->
-    <div class="panel">
-      <h2>Overview</h2>
-      <div class="stat-row">
-        <div class="stat">
-          <span class="stat-value">{{ program.photo_count }}</span>
-          <span class="stat-label">Photos uploaded</span>
-        </div>
-        <div class="stat">
-          <span class="stat-value">{{ program.status | capitalize }}</span>
-          <span class="stat-label">Status</span>
-        </div>
-        <div class="stat">
-          <span class="stat-value is-small">{{ program.created_at[:10] if program.created_at else '—' }}</span>
-          <span class="stat-label">Created</span>
-        </div>
-      </div>
-      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle">
-        {% if program.status == 'active' %}
-          <button type="submit" class="btn btn-danger">Set Inactive</button>
-        {% else %}
-          <button type="submit" class="btn btn-secondary">Set Active</button>
-        {% endif %}
-      </form>
-      <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
-            style="margin-top:10px"
-            onsubmit="return window.confirm('Delete this program? All photos and faces will be removed permanently.')">
-        <button type="submit" class="btn btn-danger">Delete program</button>
-      </form>
     </div>
 
     <!-- Upload -->
     <div class="panel">
       <h2>Upload Photos</h2>
-      <p class="hint">Upload photos for attendees to match against. Face detection runs automatically on each photo.</p>
+      <p class="hint">Add the photos from this event. Chakam finds the faces in them afterwards, so you can leave this page once the upload is done.</p>
 
       <form method="post" action="/admin/events/programs/{{ program.id }}/upload"
             enctype="multipart/form-data" id="upload-form">
@@ -124,12 +52,13 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
           </div>
           <p>Click to select photos, or drag and drop here</p>
-          <small>JPEG, PNG or HEIC &middot; Max 10 MB per photo, up to 1,000 photos total</small>
+          <small>JPEG, PNG or HEIC &middot; Up to {{ max_photo_mb }} MB each, {{ max_photos }} photos in all</small>
           <input type="file" id="photo-input" name="photos" multiple
                  accept="image/jpeg,image/png,image/heic,image/heif"
                  onchange="handleFileSelect(this.files)">
         </div>
 
+        <div class="notice error" id="upload-error" role="alert" hidden></div>
         <div class="file-list" id="file-list"></div>
 
         <div class="upload-actions">
@@ -148,12 +77,51 @@
           </div>
         </div>
 
-        <!-- Processing pulse (face detection phase) -->
-        <div class="processing-pulse" id="processing-pulse">
-          <div class="pulse-dot"></div>
-          <span id="processing-label">Processing photos&hellip;</span>
-        </div>
+      </form>
 
+      <!-- Face detection, which carries on in the background -->
+      <div id="faces" class="faces-progress" aria-live="polite"{{ " hidden" if not progress.pending and not progress.failed }}>
+        <div class="progress-bar-wrap" id="faces-bar"><div class="progress-bar-fill" id="faces-fill"></div></div>
+        <p class="hint" id="faces-text"></p>
+      </div>
+    </div>
+
+    {% set visibility = program.visibility %}
+    {% include "_share_panel.html" %}
+    {% set edit_url = "/admin/events/programs/" ~ program.id ~ "/edit" %}
+    {% set event_name = program.name %}
+    {% set event_date = program.event_date or "" %}
+    {% include "_event_details_form.html" %}
+
+    <!-- Overview -->
+    <div class="panel">
+      <h2>Overview</h2>
+      <div class="stat-row">
+        <div class="stat">
+          <span class="stat-value" id="photo-count">{{ program.photo_count }}</span>
+          <span class="stat-label">Photos uploaded</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">{{ program.status | capitalize }}</span>
+          <span class="stat-label">Status</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value is-small">{{ (program.event_date or program.created_at) | nice_date }}</span>
+          <span class="stat-label">Took place</span>
+        </div>
+      </div>
+      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle"
+            {% if program.status == 'active' %}onsubmit="return window.confirm('Take this event offline? Guests will no longer be able to find it or their photos.')"{% endif %}>
+        {% if program.status == 'active' %}
+          <button type="submit" class="btn btn-danger">Set Inactive</button>
+        {% else %}
+          <button type="submit" class="btn btn-secondary">Set Active</button>
+        {% endif %}
+      </form>
+      <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
+            style="margin-top:10px"
+            onsubmit="return window.confirm('Delete this program? All photos and faces will be removed permanently.')">
+        <button type="submit" class="btn btn-danger">Delete program</button>
       </form>
     </div>
 
@@ -164,106 +132,129 @@
   </footer>
 
   <script>
-    function formatBytes(b) {
-      if (b < 1024) return b + ' B';
-      if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
-      return (b/(1024*1024)).toFixed(1) + ' MB';
-    }
-    function formatSecs(s) {
-      return s < 60 ? s + 's' : Math.floor(s/60) + 'm ' + (s%60) + 's';
-    }
+    var MAX_BYTES = {{ max_photo_mb }} * 1024 * 1024;
+    var BATCH_SIZE = 8;
+    var EVENT_URL = '/admin/events/programs/{{ program.id }}';
+    var chosen = [];
+    var uploading = false;
 
-    var _files = null;
+    function byId(id) { return document.getElementById(id); }
+    function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+    function formatBytes(b) {
+      if (b < 1024 * 1024) return Math.max(1, Math.round(b / 1024)) + ' KB';
+      return (b / (1024 * 1024)).toFixed(1) + ' MB';
+    }
 
     function handleFileSelect(files) {
-      var list = document.getElementById('file-list');
-      var btn  = document.getElementById('upload-btn');
-      var note = document.getElementById('upload-note');
-      _files = files;
-      list.innerHTML = '';
-      if (!files || !files.length) {
-        list.classList.remove('visible'); btn.disabled = true; note.textContent = 'No files selected'; return;
-      }
-      list.classList.add('visible');
-      var valid = 0;
-      Array.from(files).forEach(function(f) {
+      var list = byId('file-list');
+      var all = Array.from(files || []);
+      chosen = all.filter(function (f) { return f.size <= MAX_BYTES; });
+      list.textContent = '';
+      all.forEach(function (f) {
         var item = document.createElement('div');
         item.className = 'file-list-item';
-        var over = f.size > 10*1024*1024;
-        item.innerHTML = '<span class="file-name"' + (over ? ' style="color:var(--error)"' : '') + '>'
-          + (over ? '&#9888; ' : '') + f.name + '</span>'
-          + '<span class="file-size">' + formatBytes(f.size) + '</span>';
+        [['file-name', f.name], ['file-size', formatBytes(f.size) + (f.size > MAX_BYTES ? ', too big' : '')]].forEach(function (part) {
+          var span = document.createElement('span');
+          span.className = part[0];
+          span.textContent = part[1];
+          item.appendChild(span);
+        });
         list.appendChild(item);
-        if (!over) valid++;
       });
-      btn.disabled = valid === 0;
-      note.textContent = files.length === 1 ? '1 file selected'
-        : files.length + ' files selected'
-          + (valid < files.length ? ' (' + (files.length - valid) + ' over limit, will be skipped)' : '');
+      list.classList.toggle('visible', all.length > 0);
+      byId('upload-btn').disabled = chosen.length === 0;
+      var tooBig = all.length - chosen.length;
+      byId('upload-note').textContent = !all.length ? 'No files selected'
+        : plural(chosen.length, 'photo') + ' ready' + (tooBig ? ', ' + tooBig + ' too big and left out' : '');
     }
 
-    function startUpload() {
-      var form  = document.getElementById('upload-form');
-      var btn   = document.getElementById('upload-btn');
-      var prog  = document.getElementById('upload-progress');
-      var fill  = document.getElementById('progress-fill');
-      var pct   = document.getElementById('progress-pct');
-      var eta   = document.getElementById('progress-eta');
-      var pulse = document.getElementById('processing-pulse');
-      var pLbl  = document.getElementById('processing-label');
+    // Sends one batch and reports how many of its bytes have gone.
+    function sendBatch(files, onProgress) {
+      return new Promise(function (resolve, reject) {
+        var data = new FormData();
+        files.forEach(function (f) { data.append('photos', f); });
+        var xhr = new XMLHttpRequest();
+        xhr.upload.addEventListener('progress', function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total); });
+        xhr.addEventListener('load', function () {
+          var reply = null;
+          try { reply = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+          if (xhr.status < 400 && reply) resolve(reply);
+          else reject(new Error((reply && reply.error) || 'The upload stopped. Please try again.'));
+        });
+        xhr.addEventListener('error', function () { reject(new Error('The upload stopped. Check your connection and try again.')); });
+        xhr.open('POST', EVENT_URL + '/upload');
+        xhr.send(data);
+      });
+    }
 
-      btn.disabled = true;
-      prog.classList.add('visible');
-
-      var data  = new FormData(form);
-      var xhr   = new XMLHttpRequest();
-      var t0    = Date.now();
-      var total = _files ? Array.from(_files).filter(function(f){ return f.size <= 10*1024*1024; }).length : 1;
-
-      xhr.upload.addEventListener('progress', function(e) {
-        if (!e.lengthComputable) return;
-        var done = Math.round(e.loaded / e.total * 100);
-        fill.style.width = done + '%';
-        pct.textContent  = done + '%';
-        var elapsed = (Date.now() - t0) / 1000;
-        if (e.loaded > 0 && done < 100) {
-          var rem = Math.max(0, Math.round(elapsed / (e.loaded / e.total) - elapsed));
-          eta.textContent = rem > 0 ? formatSecs(rem) + ' left' : '';
+    async function startUpload() {
+      if (uploading || !chosen.length) return;
+      uploading = true;
+      var files = chosen, sent = 0, accepted = 0, problems = [];
+      var errorBox = byId('upload-error');
+      errorBox.hidden = true;
+      byId('upload-btn').disabled = true;
+      byId('upload-progress').classList.add('visible');
+      function show(count) {
+        byId('progress-fill').style.width = Math.round(count / files.length * 100) + '%';
+        byId('progress-status').textContent = 'Uploaded ' + Math.floor(count) + ' of ' + files.length;
+      }
+      show(0);
+      try {
+        while (sent < files.length) {
+          var batch = files.slice(sent, sent + BATCH_SIZE);
+          var reply = await sendBatch(batch, function (part) { show(sent + part * batch.length); });
+          sent += batch.length;
+          accepted += reply.accepted;
+          problems = problems.concat(reply.errors || []);
+          show(sent);
+          byId('photo-count').textContent = Number(byId('photo-count').textContent) + reply.accepted;
+          watchFaces();
         }
-      });
-
-      xhr.upload.addEventListener('load', function() {
-        fill.style.width = '100%'; pct.textContent = '100%'; eta.textContent = '';
-        prog.classList.remove('visible');
-        pulse.classList.add('visible');
-        var rem = Math.max(5, Math.round(total * 1.5));
-        pLbl.textContent = 'Processing ' + total + ' photo' + (total === 1 ? '' : 's') + '... about ' + rem + 's remaining';
-        var tick = setInterval(function() {
-          rem = Math.max(0, rem - 1);
-          pLbl.textContent = 'Processing ' + total + ' photo' + (total === 1 ? '' : 's')
-            + (rem > 0 ? '... about ' + rem + 's remaining' : '... almost done');
-        }, 1000);
-        xhr._tick = tick;
-      });
-
-      xhr.addEventListener('load', function() {
-        if (xhr._tick) clearInterval(xhr._tick);
-        pulse.classList.remove('visible');
-        window.location.href = '/admin/events/programs/{{ program.id }}';
-      });
-
-      xhr.addEventListener('error', function() {
-        if (xhr._tick) clearInterval(xhr._tick);
-        pulse.classList.remove('visible');
-        prog.classList.remove('visible');
-        btn.disabled = false;
-        alert('Upload failed. Please check your connection and try again.');
-      });
-
-      xhr.open('POST', form.action);
-      xhr.setRequestHeader('x-requested-with', 'XMLHttpRequest');
-      xhr.send(data);
+      } catch (e) {
+        problems.unshift(e.message + (accepted ? ' ' + plural(accepted, 'photo') + ' did get through; the rest are still selected.' : ''));
+      }
+      uploading = false;
+      byId('upload-progress').classList.remove('visible');
+      if (problems.length) {
+        errorBox.textContent = problems.slice(0, 5).join('. ') + (problems.length > 5 ? ', and ' + (problems.length - 5) + ' more.' : '');
+        errorBox.hidden = false;
+      }
+      // Only what wasn't sent stays selected, so trying again doesn't add
+      // the same photos twice.
+      byId('photo-input').value = '';
+      handleFileSelect(files.slice(sent));
+      if (sent >= files.length) byId('upload-note').textContent = plural(accepted, 'photo') + ' uploaded';
     }
+
+    window.addEventListener('beforeunload', function (e) { if (uploading) e.preventDefault(); });
+
+    // Finding faces happens on the server; this only shows how far it is.
+    var watching = false;
+    async function watchFaces() {
+      if (watching) return;
+      watching = true;
+      try {
+        while (true) {
+          var res = await fetch(EVENT_URL + '/status', { headers: { Accept: 'application/json' } });
+          if (!res.ok) break;
+          var state = await res.json();
+          var done = state.total - state.pending;
+          byId('faces').hidden = !state.total;
+          byId('faces-bar').hidden = !state.pending;
+          byId('faces-fill').style.width = (state.total ? Math.round(done / state.total * 100) : 0) + '%';
+          var text = state.pending ? 'Finding faces: ' + done + ' of ' + plural(state.total, 'photo') + '. You can leave this page.'
+            : 'All ' + plural(state.total, 'photo') + ' ready for guests.';
+          if (state.failed) text += ' ' + plural(state.failed, 'photo') + " couldn't be read.";
+          byId('faces-text').textContent = text;
+          if (!state.pending && !uploading) break;
+          await new Promise(function (r) { setTimeout(r, 2000); });
+        }
+      } catch (e) { /* offline for a moment: shown again on the next visit */ }
+      watching = false;
+    }
+    {% if progress.pending or progress.failed %}watchFaces();{% endif %}
 
     // Drag and drop
     var area = document.getElementById('upload-area');
@@ -272,8 +263,7 @@
     area.addEventListener('drop', function(e) {
       e.preventDefault();
       area.classList.remove('drag-over');
-      var input = document.getElementById('photo-input');
-      input.files = e.dataTransfer.files;
+      if (uploading) return;
       handleFileSelect(e.dataTransfer.files);
     });
   </script>

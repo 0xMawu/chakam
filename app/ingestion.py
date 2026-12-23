@@ -41,6 +41,9 @@ INGEST_WORKERS = int(os.environ.get("INGEST_WORKERS", "4"))
 # keeps the admin progress bar responsive without hammering SQLite.
 _PROGRESS_WRITE_EVERY = 1
 
+# One folder can't tie up the server for everybody else.
+MAX_PHOTOS_PER_FOLDER = int(os.environ.get("MAX_PHOTOS_PER_FOLDER", "3000"))
+
 def _pregenerate_face_thumb(face_id: int, face, image_bytes: bytes) -> None:
     """Build and cache the face thumbnail during ingestion while image_bytes
     is already in memory. Errors are logged and swallowed — a missing
@@ -121,11 +124,20 @@ def process_folder(folder_id: int, control=None) -> None:
             drive_folder_id, folder_id,
         )
 
-    to_process = [img for img in images if not database.photo_exists(img.file_id)]
+    if len(images) > MAX_PHOTOS_PER_FOLDER:
+        database.insert_audit_log_v2(
+            action="folder_over_limit",
+            detail=f"{folder['label']}: only the first {MAX_PHOTOS_PER_FOLDER} of {len(images)} photos were used",
+            admin_account_id=folder["admin_account_id"],
+        )
+        images = images[:MAX_PHOTOS_PER_FOLDER]
+
+    known = database.known_drive_files([img.file_id for img in images])
+    to_process = [img for img in images if img.file_id not in known]
     skipped_already_ingested = len(images) - len(to_process)
     database.update_folder_progress(folder_id, skipped_already_ingested, len(images))
 
-    had_failure = False
+    failed_count = 0
     stopped = False
     processed_so_far = skipped_already_ingested
     # Phase 7 §8.2/§9: faces added in this batch get incrementally
@@ -157,7 +169,7 @@ def process_folder(folder_id: int, control=None) -> None:
                             logger.warning("Skipping undecodable image %s (%s): %s", image.file_id, image.name, error)
                         else:
                             logger.warning("Skipping image %s (%s) after download/detect error: %s", image.file_id, image.name, error)
-                        had_failure = True
+                        failed_count += 1
                         processed_so_far += 1
                         if processed_so_far % _PROGRESS_WRITE_EVERY == 0:
                             database.update_folder_progress(folder_id, processed_so_far, len(images))
@@ -190,6 +202,7 @@ def process_folder(folder_id: int, control=None) -> None:
                     f.cancel()
 
     database.update_folder_progress(folder_id, processed_so_far, len(images))
+    database.update_folder_failed_count(folder_id, failed_count)
 
     if new_face_ids:
         try:
@@ -224,8 +237,11 @@ def process_folder(folder_id: int, control=None) -> None:
         logger.info("Folder id=%s processing stopped by admin request.", folder_id)
         return
 
-    database.update_folder_status(folder_id, "error" if had_failure else "processed")
+    # A few unreadable photos must not hide the whole service from guests:
+    # it's only an error when nothing at all could be processed.
+    status = "error" if failed_count and failed_count == len(images) else "processed"
+    database.update_folder_status(folder_id, status)
     logger.info(
-        "Finished processing folder id=%s: status=%s",
-        folder_id, "error" if had_failure else "processed",
+        "Finished processing folder id=%s: status=%s (%d of %d image(s) failed)",
+        folder_id, status, failed_count, len(images),
     )

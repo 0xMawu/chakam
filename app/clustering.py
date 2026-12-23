@@ -132,8 +132,7 @@ def run_clustering(admin_account_id: int | None = None) -> dict:
             # DBSCAN "noise": doesn't meet min_samples with any neighbor yet.
             # Left with cluster_id = NULL rather than forced into a cluster,
             # per the precision-over-recall preference in spec Section 7.
-            for face_id in member_face_ids:
-                database.assign_face_cluster(face_id, None)
+            database.assign_faces_cluster(member_face_ids, None)
             unclustered += len(member_face_ids)
             continue
 
@@ -143,8 +142,7 @@ def run_clustering(admin_account_id: int | None = None) -> dict:
             face_count=len(member_face_ids),
             admin_account_id=admin_account_id,
         )
-        for face_id in member_face_ids:
-            database.assign_face_cluster(face_id, cluster_id)
+        database.assign_faces_cluster(member_face_ids, cluster_id)
         cluster_count += 1
 
     logger.info(
@@ -223,7 +221,7 @@ def assign_new_faces_incrementally(face_ids: list[int], admin_account_id: int | 
     batch_face_id_set = set(face_ids)
     unclustered_pool = [
         {"face_id": row["face_id"], "embedding": blob_to_embedding(row["embedding"])}
-        for row in database.list_unclustered_faces_with_embeddings()
+        for row in database.list_unclustered_faces_with_embeddings(admin_account_id)
         if row["face_id"] not in batch_face_id_set
     ]
 

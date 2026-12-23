@@ -29,6 +29,8 @@ pool is every face, not just cluster count + singleton count.
 """
 import logging
 import os
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import numpy as np
@@ -90,6 +92,32 @@ MATCH_THRESHOLD = float(os.environ.get("MATCH_THRESHOLD", "1.0"))
 MAX_MATCHED_PHOTOS = int(os.environ.get("MAX_MATCHED_PHOTOS", "200"))
 
 
+# The last few services and events that were searched, so a queue of guests
+# scanning for the same one doesn't re-read every face from the database.
+_CACHED_SEARCHES = 4
+_search_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
+_search_cache_lock = threading.Lock()
+
+
+def _load_faces(**scope) -> tuple[list, np.ndarray | None]:
+    """Face rows for one folder or program, with their embeddings stacked."""
+    key = tuple(scope.items())
+    version = database.faces_version(**scope)
+    with _search_cache_lock:
+        cached = _search_cache.get(key)
+        if cached is not None and cached[0] == version:
+            _search_cache.move_to_end(key)
+            return cached[1], cached[2]
+    rows = [dict(row) for row in database.all_faces_with_photo_info(**scope)]
+    embeddings = np.stack([blob_to_embedding(row.pop("embedding")) for row in rows]) if rows else None
+    with _search_cache_lock:
+        _search_cache[key] = (version, rows, embeddings)
+        _search_cache.move_to_end(key)
+        while len(_search_cache) > _CACHED_SEARCHES:
+            _search_cache.popitem(last=False)
+    return rows, embeddings
+
+
 @dataclass
 class MatchedPhoto:
     drive_file_id: str
@@ -99,91 +127,24 @@ class MatchedPhoto:
 
 @dataclass
 class MatchedProgramPhoto:
+    photo_id: int
     storage_key: str
     program_id: int
     distance: float
 
 
-def find_matching_photos(selfie_embedding: np.ndarray) -> list[MatchedPhoto]:
-    """
-    Compare one selfie embedding against every face embedding currently
-    in the library, keep the faces within MATCH_THRESHOLD, then group by
-    photo and keep each photo's single best (closest) face distance —
-    per PHASE7_SCALE_ARCHITECTURE.md §7.1. Returns EVERY qualifying
-    photo, ranked closest-first and capped at MAX_MATCHED_PHOTOS, not
-    just one candidate's worth the way the old cluster-centroid approach
-    did.
-
-    Returns an empty list if the library has no faces yet, or none are
-    within threshold.
-    """
-    face_rows = database.all_faces_with_photo_info()
-    if not face_rows:
-        return []
-
-    embeddings = np.stack([blob_to_embedding(row["embedding"]) for row in face_rows])
-    distances = np.linalg.norm(embeddings - selfie_embedding, axis=1)
-
-    within_threshold = distances <= MATCH_THRESHOLD
-    if not np.any(within_threshold):
-        logger.info(
-            "No face within threshold (closest distance=%.3f, threshold=%.3f)",
-            float(distances.min()),
-            MATCH_THRESHOLD,
-        )
-        return []
-
-    # Group by photo_id, keeping each photo's closest (best) face
-    # distance — a photo can have more than one face close enough (e.g.
-    # the member appears twice, or two similar-looking people), and a
-    # photo should only be returned once either way.
-    best_per_photo: dict[int, dict] = {}
-    for row, distance, is_match in zip(face_rows, distances, within_threshold):
-        if not is_match:
-            continue
-        photo_id = row["photo_id"]
-        existing = best_per_photo.get(photo_id)
-        distance = float(distance)
-        if existing is None or distance < existing["distance"]:
-            best_per_photo[photo_id] = {
-                "distance": distance,
-                "drive_file_id": row["drive_file_id"],
-                "folder_label": row["folder_label"],
-            }
-
-    ranked = sorted(best_per_photo.values(), key=lambda item: item["distance"])
-    capped = ranked[:MAX_MATCHED_PHOTOS]
-
-    logger.info(
-        "Selfie matched %d photo(s) out of %d candidate(s) within threshold "
-        "(closest distance=%.3f, threshold=%.3f)%s",
-        len(capped),
-        len(ranked),
-        ranked[0]["distance"],
-        MATCH_THRESHOLD,
-        " [capped]" if len(ranked) > MAX_MATCHED_PHOTOS else "",
-    )
-
-    return [
-        MatchedPhoto(
-            drive_file_id=item["drive_file_id"],
-            folder_label=item["folder_label"],
-            distance=item["distance"],
-        )
-        for item in capped
-    ]
-
-
 def find_matching_photos_by_folder(selfie_embedding: np.ndarray, folder_id: int) -> list[MatchedPhoto]:
     """
-    Same as find_matching_photos but restricted to one folder (service date).
-    Used by /find/capture when the user selects a specific service date.
+    Compare one selfie embedding against every face in one folder (service
+    date), keep the faces within MATCH_THRESHOLD, then group by photo and keep
+    each photo's closest face. Returns every qualifying photo, closest first,
+    capped at MAX_MATCHED_PHOTOS. Always scoped: there is deliberately no way
+    to search across churches.
     """
-    face_rows = database.all_faces_with_photo_info(folder_id=folder_id)
+    face_rows, embeddings = _load_faces(folder_id=folder_id)
     if not face_rows:
         return []
 
-    embeddings = np.stack([blob_to_embedding(row["embedding"]) for row in face_rows])
     distances = np.linalg.norm(embeddings - selfie_embedding, axis=1)
 
     within_threshold = distances <= MATCH_THRESHOLD
@@ -244,19 +205,17 @@ def find_matching_photos_scoped(
     whose storage_key is not None — photos without a storage_key were never
     successfully stored and cannot be served to the attendee.
 
-    Mirrors find_matching_photos exactly (same L2 distance metric, same
+    Mirrors find_matching_photos_by_folder exactly (same L2 distance metric, same
     threshold, same per-photo best-distance grouping, same closest-first
-    sort) but scoped to one event program rather than the full Drive-backed
-    library, per PHASE7_SCALE_ARCHITECTURE.md §7.1 and spec requirement 3.3.
+    sort) but scoped to one event program rather than a Drive folder, per PHASE7_SCALE_ARCHITECTURE.md §7.1 and spec requirement 3.3.
 
     Returns an empty list if the program has no faces yet, or none are
     within threshold.
     """
-    face_rows = database.all_faces_with_photo_info(program_id=program_id)
+    face_rows, embeddings = _load_faces(program_id=program_id)
     if not face_rows:
         return []
 
-    embeddings = np.stack([blob_to_embedding(row["embedding"]) for row in face_rows])
     distances = np.linalg.norm(embeddings - selfie_embedding, axis=1)
 
     within_threshold = distances <= MATCH_THRESHOLD
@@ -286,6 +245,7 @@ def find_matching_photos_scoped(
         if existing is None or dist_float < existing["distance"]:
             best_per_photo[photo_id] = {
                 "distance": dist_float,
+                "photo_id": photo_id,
                 "storage_key": storage_key,
             }
 
@@ -308,6 +268,7 @@ def find_matching_photos_scoped(
 
     return [
         MatchedProgramPhoto(
+            photo_id=item["photo_id"],
             storage_key=item["storage_key"],
             program_id=program_id,
             distance=item["distance"],

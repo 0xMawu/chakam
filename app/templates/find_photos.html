@@ -15,34 +15,14 @@
 <body>
   <div class="bg-slideshow" aria-hidden="true"></div>
   <div class="bg-slideshow-overlay" aria-hidden="true"></div>
-  <header class="site-header">
-    <div class="site-header-inner">
-      <a href="/" class="brand" aria-label="chakam home"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="124" height="28"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="124" height="28" aria-hidden="true"></a>
-      <div class="nav-end">
-        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark mode"><svg class="icon i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="icon i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
-        <button type="button" class="nav-burger" id="navBurger" aria-label="Open menu" aria-expanded="false" aria-controls="navDrawer">
-          <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </div>
-    </div>
-  </header>
-  <div class="nav-drawer-overlay" id="navOverlay" aria-hidden="true"></div>
-  <nav class="nav-drawer" id="navDrawer" aria-label="Site navigation">
-    <div class="nav-drawer-head">
-      <a href="/" class="brand"><img class="logo logo-on-light" src="/static/chakam-logo.svg" alt="chakam" width="110" height="25"><img class="logo logo-on-dark" src="/static/chakam-logo-light.svg" alt="" width="110" height="25" aria-hidden="true"></a>
-      <button type="button" class="nav-drawer-close" id="navClose" aria-label="Close menu"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
-    </div>
-    <div class="nav-drawer-body">
-      <a href="/" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>Home</a>
-      <a href="/find/photos" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 7 4 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9l4-2"/><path d="M14 22v-4a2 2 0 0 0-4 0v4"/><path d="M18 22V5l-6-3-6 3v17"/></svg></span>Church photos</a>
-      <a href="/events" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>Event photos</a>
-      <div class="nav-divider"></div>
-      <a href="/admin/login" class="nav-item"><span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>Admin</a>
-    </div>
-  </nav>
+  {% set nav_active = 'find' %}
+  {% include '_guest_nav.html' %}
 
   <main class="page">
+    <a href="{{ back_url }}" class="back-link">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+      Choose another event
+    </a>
     <section class="page-head is-centered">
       {% if program_name %}
       <span class="eyebrow">{{ program_name }}</span>
@@ -50,44 +30,10 @@
       <span class="eyebrow">Your moments are waiting</span>
       {% endif %}
       <h1>Find the photos you're&nbsp;in.</h1>
-      <p class="lede">Take a quick selfie and we'll privately match your face with photos from this event.</p>
+      <p class="lede">Take a quick selfie and we'll privately match your face with photos from {{ "this event" if program_id else "this service" }}.</p>
     </section>
 
-    <!-- ── Step 1: Service date picker ── -->
-    {% if not program_id %}
-    <div class="card" style="max-width:480px;margin:0 auto 2rem;">
-      <div style="padding:1.5rem 1.5rem 1.25rem;">
-        <!-- <p class="eyebrow" style="margin-bottom:.5rem;">Step 1 of 2</p> -->
-        <!-- <h2 style="font-size:1.2rem;margin:0 0 .75rem;">Which service were you at?</h2> -->
-        {% if folders %}
-        <div class="stack" style="gap:.5rem;">
-          {% for folder in folders %}
-            {% if folder['status'] == 'processed' %}
-            <a href="/find/photos/{{ folder['id'] }}" class="link-card">
-              <span class="link-card-body">
-                <span class="link-card-title">{{ folder['label'] }}</span>
-              </span>
-              <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-            </a>
-            {% else %}
-            <div class="link-card" style="opacity:.5;cursor:default;">
-              <span class="link-card-body">
-                <span class="link-card-title">{{ folder['label'] }}</span>
-                <span class="link-card-text" style="font-size:.8rem;">Still processing — check back soon</span>
-              </span>
-            </div>
-            {% endif %}
-          {% endfor %}
-        </div>
-        {% else %}
-        <p style="color:var(--text-muted);font-size:.9rem;"></p>
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
-
-    <!-- ── Step 2: Camera ── -->
-    <div id="cameraSection" {% if not program_id and not folder_id %}style="display:none"{% endif %}>
+    <div id="cameraSection">
       {% if folder_label %}
       <p class="eyebrow" style="text-align:center;margin-bottom:1rem;">{{ folder_label }}</p>
       {% endif %}
@@ -161,11 +107,24 @@
     <!-- How it works -->
     <ol class="how-it-works" aria-label="How it works">
       <li><span class="step">01</span><p>Take a clear selfie in good light.</p></li>
-      <li><span class="step">02</span><p>We look only through approved church photos.</p></li>
+      <li><span class="step">02</span><p>We look only through {{ "photos from this event" if program_id else "approved church photos" }}.</p></li>
       <li><span class="step">03</span><p>Save the moments you love.</p></li>
     </ol>
     </div><!-- /cameraSection -->
   </main>
+
+  <div class="photo-lightbox" id="photoLightbox" hidden>
+    <div class="photo-lightbox-bg" onclick="closeLightbox()"></div>
+    <div class="photo-lightbox-inner">
+      <button class="photo-lightbox-close" onclick="closeLightbox()" aria-label="Close">&times;</button>
+      <img id="lightboxImg" src="" alt="Your photo">
+      <div class="photo-lightbox-actions">
+        <a id="lightboxLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small">Open in Drive</a>
+        <a id="lightboxDownload" href="#" class="btn btn-small" download>Download</a>
+        <button type="button" id="lightboxRemove" class="btn btn-small btn-secondary">Remove this photo</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     // ── Slideshow ──
@@ -197,6 +156,8 @@
     var _stream = null;
     var PROGRAM_ID = {{ program_id if program_id else 'null' }};
     var FOLDER_ID = {{ folder_id if folder_id else 'null' }};
+    var LINK_LIFETIME_MS = {{ link_lifetime | default(7200) }} * 1000;
+    var _linksExpireAt = 0;
 
     var video = document.getElementById('cameraVideo');
     var canvas = document.getElementById('captureCanvas');
@@ -240,6 +201,13 @@
       noticeError.textContent = msg;
       noticeError.hidden = false;
       noticeResult.hidden = true;
+    }
+
+    // Good news is green; "no match" or "try again" gets a neutral box.
+    function showMessage(msg) {
+      noticeResult.className = 'notice notice-privacy';
+      noticeResult.textContent = msg;
+      noticeResult.hidden = false;
     }
 
     function clearNotices() {
@@ -308,8 +276,7 @@
             renderMatches(payload.message, payload.photos);
           }
         } else {
-          noticeResult.textContent = payload.message || 'Got your selfie!';
-          noticeResult.hidden = false;
+          showMessage(payload.message || 'No matching photos found yet.');
         }
       } catch(e) {
         showError('Couldn’t reach the server. Check your connection and try again.');
@@ -320,6 +287,8 @@
     }
 
     function renderMatches(message, photos) {
+      _linksExpireAt = Date.now() + LINK_LIFETIME_MS;
+      noticeResult.className = 'notice notice-success';
       noticeResult.innerHTML = '';
       var p = document.createElement('p');
       p.style.margin = '0 0 4px';
@@ -368,7 +337,7 @@
         dlBtn.className = 'primary-button';
         dlBtn.style.cssText = 'margin-top:14px;width:100%;';
         dlBtn.innerHTML = '<svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg> Download all';
-        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix, dlBtn); };
+        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix); };
         noticeResult.appendChild(dlBtn);
       }
 
@@ -383,6 +352,7 @@
             var fname = folderPrefix + '_' + (idx + 1) + '.jpg';
             dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
             dlLink.download = fname;
+            dlLink.onclick = function(e) { e.stopPropagation(); if (linksExpired()) e.preventDefault(); };
             dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
             dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
             items[idx].appendChild(dlLink);
@@ -393,29 +363,31 @@
       noticeResult.hidden = false;
     }
 
-    async function downloadAll(photoTokens, folderPrefix, btn) {
-      var origHTML = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = 'Downloading…';
-      var i = 0;
-      function next() {
-        if (i >= photoTokens.length) {
-          btn.disabled = false;
-          btn.innerHTML = origHTML;
-          return;
-        }
-        var tok = photoTokens[i];
-        var fname = folderPrefix + '_' + (i + 1) + '.jpg';
-        var a = document.createElement('a');
-        a.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
-        a.download = fname;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        i++;
-        setTimeout(next, 600);
-      }
-      next();
+    // Photo links stop working after a while; say so instead of failing.
+    function linksExpired() {
+      if (Date.now() < _linksExpireAt) return false;
+      closeLightbox();
+      showError('These photo links have expired. Tap “Try again” to take a new selfie.');
+      noticeError.scrollIntoView({ block: 'center' });
+      return true;
+    }
+
+    // One ZIP, sent as a form because the token list is too long for a link.
+    function downloadAll(photoTokens, folderPrefix) {
+      if (linksExpired()) return;
+      var form = document.createElement('form');
+      form.method = 'post';
+      form.action = '/find/download.zip';
+      [['photo_tokens', photoTokens.join(' ')], ['label', folderPrefix.replace(/_/g, ' ')]].forEach(function(pair) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = pair[0];
+        input.value = pair[1];
+        form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+      form.remove();
     }
 
     function handlePrimaryBtn() {
@@ -429,11 +401,12 @@
     var _folderPrefix = 'photo';
 
     function openLightbox(thumbUrl, driveUrl, idx) {
+      if (linksExpired()) return;
       var lb = document.getElementById('photoLightbox');
       var img = document.getElementById('lightboxImg');
       var link = document.getElementById('lightboxLink');
       var dlLink = document.getElementById('lightboxDownload');
-      img.src = thumbUrl;
+      img.src = thumbUrl + '?size=large';
       link.href = driveUrl || '#';
       var tok = thumbUrl.replace(/^\/find\/photo\//, '');
       if (dlLink && tok) {
@@ -444,29 +417,28 @@
       lb.hidden = false;
       document.body.style.overflow = 'hidden';
     }
+    document.getElementById('lightboxRemove').addEventListener('click', function () {
+      if (linksExpired()) return;
+      var thumb = document.getElementById('lightboxImg').getAttribute('src').replace('?size=large', '');
+      askToRemovePhoto(thumb, this, function () {
+        var tile = document.querySelector('.gallery-item[data-thumb="' + thumb + '"]');
+        if (tile) tile.remove();
+        closeLightbox();
+      });
+    });
     function closeLightbox() {
       document.getElementById('photoLightbox').hidden = true;
       document.body.style.overflow = '';
     }
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeLightbox(); });
+    document.getElementById('lightboxDownload').addEventListener('click', function(e){ if (linksExpired()) e.preventDefault(); });
     window.addEventListener('pagehide', stopStream);
   </script>
-
-  <div class="photo-lightbox" id="photoLightbox" hidden>
-    <div class="photo-lightbox-bg" onclick="closeLightbox()"></div>
-    <div class="photo-lightbox-inner">
-      <button class="photo-lightbox-close" onclick="closeLightbox()" aria-label="Close">&times;</button>
-      <img id="lightboxImg" src="" alt="Your photo">
-      <div class="photo-lightbox-actions">
-        <a id="lightboxLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small">Open in Drive</a>
-        <a id="lightboxDownload" href="#" class="btn btn-small" download>Download</a>
-      </div>
-    </div>
-  </div>
 
   <footer class="site-footer">
     <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
   </footer>
+  <script src="/static/remove-photo.js"></script>
   <script src="/static/theme.js"></script>
   <script src="/static/nav.js"></script>
 </body>

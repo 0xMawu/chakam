@@ -105,6 +105,48 @@ def _get_service():
     return build("drive", "v3", credentials=credentials, cache_discovery=False)
 
 
+class DriveAccessError(RuntimeError):
+    """A folder can't be used; the message is written for the organiser."""
+
+
+def share_address() -> str:
+    """The address organisers share their Drive folder with."""
+    return os.environ.get("DRIVE_SHARE_EMAIL", "chakam@chakam-516006.iam.gserviceaccount.com")
+
+
+def check_folder_access(folder_id: str, admin_email: str, code: str) -> None:
+    """Make sure a pasted folder is shared with us and really belongs to the
+    person pasting it. Every organiser shares with the same address, so
+    without this anyone with a link to another church's folder could load
+    its photos. Raises DriveAccessError with what to do next."""
+    service = _get_service()
+    try:
+        info = service.files().get(
+            fileId=folder_id, fields="id, mimeType, trashed, owners(emailAddress)", supportsAllDrives=True
+        ).execute()
+    except Exception as e:
+        if getattr(getattr(e, "resp", None), "status", None) in (403, 404, "403", "404"):
+            raise DriveAccessError(
+                f"Chakam can't open that folder. Share it with {share_address()} as a Viewer, then try again."
+            ) from e
+        raise
+    if info.get("mimeType") != "application/vnd.google-apps.folder" or info.get("trashed"):
+        raise DriveAccessError("That link isn't a Google Drive folder.")
+    owners = {o.get("emailAddress", "").lower() for o in info.get("owners", [])}
+    if admin_email.lower() in owners:
+        return
+    # Someone else's folder, or a shared drive: ask for proof they can edit it.
+    proof = service.files().list(
+        q=f"'{folder_id}' in parents and trashed = false and name = '{code}'",
+        fields="files(id)", pageSize=1, supportsAllDrives=True, includeItemsFromAllDrives=True,
+    ).execute()
+    if not proof.get("files"):
+        raise DriveAccessError(
+            f"That folder belongs to a different Google account. To show it's yours to share, create an "
+            f"empty folder named {code} inside it, then try again. You can delete it afterwards."
+        )
+
+
 def list_images_in_folder(folder_id: str) -> list[DriveImage]:
     """
     List image files directly inside `folder_id`.

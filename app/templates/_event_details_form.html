@@ -1,0 +1,17 @@
+{# Name, date and visibility of something that already exists. #}
+    <div class="panel">
+      <h2>Details</h2>
+      {% if church %}<p class="hint">{{ church.name }}, {{ church | place }}{% if church.status != "approved" %}. The church is waiting for approval, so only your link works for now.{% endif %}</p>{% endif %}
+      <form method="post" action="{{ edit_url }}">
+        <div class="field">
+          <label for="name">Event name</label>
+          <input type="text" id="name" name="name" value="{{ event_name }}" maxlength="120" required>
+        </div>
+        <div class="field">
+          <label for="event_date">Date it took place</label>
+          <input type="date" id="event_date" name="event_date" value="{{ event_date }}" max="{{ today }}" required>
+        </div>
+        {% include "_visibility_field.html" %}
+        <button type="submit" class="btn btn-secondary">Save details</button>
+      </form>
+    </div>

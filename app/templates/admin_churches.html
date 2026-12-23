@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "All churches" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "churches" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-wide">
+    <div class="page-head">
+      <span class="eyebrow">Only you can see this page</span>
+      <h1>All churches</h1>
+      <p class="lede">{{ total }} church{{ "" if total == 1 else "es" }}, {{ waiting }} waiting for approval.</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    <form method="get" action="/admin/churches" class="filter-row">
+      <div class="field"><label for="f-country">Country</label>
+        <select id="f-country" name="country" onchange="this.form.region.value='';this.form.submit()">
+          <option value="">All countries</option>
+          {% for code, name in countries %}<option value="{{ code }}"{{ " selected" if code == country }}>{{ name }}</option>{% endfor %}
+        </select></div>
+      <div class="field"><label for="f-region">Region</label>
+        <select id="f-region" name="region" onchange="this.form.submit()">
+          <option value="">All regions</option>
+          {% for name in regions %}<option value="{{ name }}"{{ " selected" if name == region }}>{{ name }}</option>{% endfor %}
+        </select></div>
+      <noscript><button type="submit" class="btn btn-small">Show</button></noscript>
+    </form>
+
+    {% for c in churches %}
+    <div class="panel">
+      <div class="title-row">
+        <h2>{{ c.name }}</h2>
+        <span class="badge {{ 'active' if c.status == 'approved' else 'pending' }}">{{ "Approved" if c.status == "approved" else "Waiting" }}</span>
+      </div>
+      <p class="hint">{{ c | place }}. Added {{ c.created_at | nice_date }}{% if c.managers %} by {{ c.managers | join(", ") }}{% endif %}.<br>
+        {{ c.program_count }} event{{ "" if c.program_count == 1 else "s" }}, {{ c.folder_count }} service folder{{ "" if c.folder_count == 1 else "s" }}, {{ c.photo_count }} photo{{ "" if c.photo_count == 1 else "s" }}.</p>
+      {% if c.likely_same %}
+      <p class="notice notice-privacy">May be the same as {% for s in c.likely_same %}{{ s.name }} ({{ s.town }}){{ ", " if not loop.last }}{% endfor %}.</p>
+      {% endif %}
+      {% if c.status != "approved" %}
+      <form method="post" action="/admin/churches/{{ c.id }}/approve" class="form-actions"><button type="submit" class="btn btn-small">Approve</button></form>
+      {% endif %}
+      <div class="owner-tools">
+        {% if c.merge_choices %}
+        <details>
+          <summary>Merge into another church</summary>
+          <form method="post" action="/admin/churches/{{ c.id }}/merge">
+            <p class="hint">Its events, photos and people move to the church you choose, and {{ c.name }} disappears.</p>
+            <div class="field"><label for="into-{{ c.id }}">Merge into</label>
+              <select id="into-{{ c.id }}" name="into" required>
+                <option value="">Choose a church</option>
+                {% for o in c.merge_choices %}<option value="{{ o.id }}">{{ o.name }}, {{ o.town }}</option>{% endfor %}
+              </select></div>
+            <button type="submit" class="btn btn-small">Merge</button>
+          </form>
+        </details>
+        {% endif %}
+        <details>
+          <summary>Delete</summary>
+          <form method="post" action="/admin/churches/{{ c.id }}/delete">
+            <p class="hint">This deletes the church{% if c.photo_count %} and its {{ c.photo_count }} photo{{ "" if c.photo_count == 1 else "s" }}{% endif %} for good.</p>
+            <div class="field"><label for="confirm-{{ c.id }}">Type <strong>{{ c.name }}</strong> to confirm</label>
+              <input type="text" id="confirm-{{ c.id }}" name="confirm_name" autocomplete="off" required></div>
+            <button type="submit" class="btn btn-small btn-danger">Delete church</button>
+          </form>
+        </details>
+      </div>
+    </div>
+    {% else %}
+    <div class="panel"><p class="empty-state">{{ "No churches here." if total else "No churches have been added yet." }}</p></div>
+    {% endfor %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

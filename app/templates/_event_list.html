@@ -1,0 +1,24 @@
+      <ul class="stack stack-sm">
+        {% for event in events %}
+        <li>
+          {% if event.ready %}
+          <a class="link-card row-card" href="{{ event.url }}">
+            <span class="link-card-body">
+              <span class="row-date">{{ event.date }}</span>
+              <span class="row-title">{{ event.title }}</span>
+            </span>
+            {% if event.count %}<span class="row-meta">{{ event.count }} photo{{ "" if event.count == 1 else "s" }}</span>{% endif %}
+            <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+          </a>
+          {% else %}
+          <div class="link-card row-card" style="opacity:.6;cursor:default">
+            <span class="link-card-body">
+              <span class="row-date">{{ event.date }}</span>
+              <span class="row-title">{{ event.title }}</span>
+              <span class="link-card-text">Still getting ready. Check back soon.</span>
+            </span>
+          </div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>

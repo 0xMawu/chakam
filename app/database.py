@@ -1,15 +1,22 @@
 """
-SQLite setup for the Church Photo Finder app.
+Database access for CHAKAM: folders, photos, faces, people groups, events,
+accounts and the audit log. Church tables are read and written in churches.py.
 
-Phase 1 only writes to the `folders` table. The other tables (photos, faces,
-clusters) are created now, matching the data model in Section 6 of the spec,
-so later phases (ingestion, clustering, matching) don't need a migration step.
+Runs on SQLite by default, or on Postgres (e.g. Neon) when DATABASE_URL is
+set; see db_backend.py.
 """
+import logging
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from app import db_backend
+
+logger = logging.getLogger(__name__)
+
 DB_PATH = Path(__file__).parent.parent / "data" / "church_photos.db"
+DB_ERRORS = db_backend.error_types()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS folders (
@@ -97,19 +104,144 @@ CREATE TABLE IF NOT EXISTS programs (
 
 CREATE INDEX IF NOT EXISTS idx_programs_status ON programs(status);
 CREATE INDEX IF NOT EXISTS idx_programs_created_at ON programs(created_at DESC);
+
+-- A church is added by the first person who needs it. It works straight away
+-- through share links, and is listed publicly once the site owner approves it.
+CREATE TABLE IF NOT EXISTS churches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,  -- simplified name, for finding duplicates
+    town TEXT NOT NULL,
+    region TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL,  -- two-letter code
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | approved
+    created_by INTEGER REFERENCES admin_accounts(id),
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_churches_place ON churches(country, region);
+
+CREATE TABLE IF NOT EXISTS church_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    church_id INTEGER NOT NULL REFERENCES churches(id),
+    admin_account_id INTEGER NOT NULL REFERENCES admin_accounts(id),
+    role TEXT NOT NULL DEFAULT 'member',  -- manager | member
+    status TEXT NOT NULL DEFAULT 'pending',  -- pending | approved
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (church_id, admin_account_id)
+);
+
+-- "Automatic updates": one watched Drive folder per organiser.
+CREATE TABLE IF NOT EXISTS drive_watches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_account_id INTEGER NOT NULL UNIQUE REFERENCES admin_accounts(id),
+    church_id INTEGER REFERENCES churches(id),
+    parent_folder_id TEXT NOT NULL,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_checked TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- A guest asked for a photo to be taken down. The photo is hidden at once;
+-- the organiser then removes it for good or puts it back.
+CREATE TABLE IF NOT EXISTS removal_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    photo_id INTEGER NOT NULL REFERENCES photos(id),
+    status TEXT NOT NULL DEFAULT 'open',  -- open | removed | restored
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_removal_requests_photo ON removal_requests(photo_id);
 """
 
 
 def init_db() -> None:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if not db_backend.USE_POSTGRES:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with get_connection() as conn:
-        conn.executescript(SCHEMA)
-        conn.commit()
-        _run_migrations(conn)
+        _create_schema(conn)
         _seed_admin(conn)
+    if db_backend.USE_POSTGRES:
+        import_sqlite_if_empty()
 
 
-def _seed_admin(conn: sqlite3.Connection) -> None:
+def _create_schema(conn) -> None:
+    conn.executescript(SCHEMA)
+    conn.commit()
+    if isinstance(conn, sqlite3.Connection):
+        _run_migrations(conn)
+    _add_later_columns(conn)
+    conn.commit()
+
+
+def _column_names(conn, table: str) -> set[str]:
+    if isinstance(conn, sqlite3.Connection):
+        return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = ?",
+            (table,),
+        ).fetchall()
+    }
+
+
+# Columns added after a table's first release, on either database. Events and
+# folders that already exist stay public, as they were; new ones say which.
+_LATER_COLUMNS = {
+    "folders": {
+        "failed_count": "INTEGER NOT NULL DEFAULT 0",
+        "admin_account_id": "INTEGER REFERENCES admin_accounts(id)",
+        "church_id": "INTEGER REFERENCES churches(id)",
+        "event_name": "TEXT NOT NULL DEFAULT ''",
+        "event_date": "TEXT",
+        "visibility": "TEXT NOT NULL DEFAULT 'public'",
+        "share_code": "TEXT",
+    },
+    "photos": {
+        "program_id": "INTEGER REFERENCES programs(id)",
+        "storage_key": "TEXT",
+        "hidden": "INTEGER NOT NULL DEFAULT 0",
+        "faces_status": "TEXT NOT NULL DEFAULT 'done'",  # pending | done | failed
+    },
+    "clusters": {"admin_account_id": "INTEGER REFERENCES admin_accounts(id)"},
+    "audit_log": {"admin_account_id": "INTEGER REFERENCES admin_accounts(id)"},
+    "programs": {
+        "church_id": "INTEGER REFERENCES churches(id)",
+        "event_date": "TEXT",
+        "visibility": "TEXT NOT NULL DEFAULT 'public'",
+        "share_code": "TEXT",
+        "consent_at": "TEXT",
+    },
+}
+
+
+def _add_later_columns(conn) -> None:
+    for table, columns in _LATER_COLUMNS.items():
+        present = _column_names(conn, table)
+        for name, definition in columns.items():
+            if name not in present:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    for statement in (
+        "CREATE INDEX IF NOT EXISTS idx_photos_program_id ON photos(program_id)",
+        "CREATE INDEX IF NOT EXISTS idx_clusters_admin_account_id ON clusters(admin_account_id)",
+        "CREATE INDEX IF NOT EXISTS idx_programs_church_id ON programs(church_id)",
+        "CREATE INDEX IF NOT EXISTS idx_folders_church_id ON folders(church_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_programs_share_code ON programs(share_code)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_share_code ON folders(share_code)",
+    ):
+        conn.execute(statement)
+    for table in ("programs", "folders"):
+        for row in conn.execute(f"SELECT id FROM {table} WHERE share_code IS NULL").fetchall():
+            conn.execute(f"UPDATE {table} SET share_code = ? WHERE id = ?", (new_share_code(), row[0]))
+
+
+def new_share_code() -> str:
+    """The secret part of an event's link: too long to guess."""
+    return secrets.token_urlsafe(9)
+
+def _seed_admin(conn) -> None:
     """Ensure the primary admin account always exists.
 
     Uses a placeholder google_sub so the row is ready for the watcher
@@ -228,6 +360,8 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
     )
 
     folder_cols = {row["name"] for row in conn.execute("PRAGMA table_info(folders)").fetchall()}
+    if "failed_count" not in folder_cols:
+        conn.execute("ALTER TABLE folders ADD COLUMN failed_count INTEGER NOT NULL DEFAULT 0")
     if "admin_account_id" not in folder_cols:
         try:
             conn.execute("ALTER TABLE folders ADD COLUMN admin_account_id INTEGER REFERENCES admin_accounts(id)")
@@ -288,13 +422,90 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
 
 @contextmanager
 def get_connection():
-    conn = sqlite3.connect(DB_PATH)
+    if db_backend.USE_POSTGRES:
+        with db_backend.postgres_connection() as conn:
+            yield conn
+        return
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Moving from SQLite to Postgres
+# ---------------------------------------------------------------------------
+
+# Parents before children, so every reference exists by the time it's needed.
+_ALL_TABLES = (
+    "admin_accounts", "churches", "church_members", "programs", "folders",
+    "clusters", "photos", "faces", "audit_log", "watcher_state",
+    "drive_watches", "removal_requests",
+)
+
+
+def import_sqlite_if_empty(source_path: Path | None = None) -> dict | None:
+    """Copy a SQLite database into an empty Postgres one, keeping every id.
+
+    Runs by itself the first time the app starts with DATABASE_URL set. The
+    SQLite file is only read, so removing DATABASE_URL goes back to it. All
+    or nothing: if anything fails, Postgres is left empty and this raises.
+    Returns rows copied per table, or None when there was nothing to do."""
+    source_path = Path(source_path or DB_PATH)
+    if not source_path.is_file():
+        return None
+    with get_connection() as conn:
+        for table in ("folders", "programs", "churches", "photos"):
+            if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                return None
+        source = sqlite3.connect(f"{source_path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            existing = {r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "admin_accounts" not in existing:
+                return None
+            conn.execute("DELETE FROM audit_log")
+            conn.execute("DELETE FROM drive_watches")
+            conn.execute("DELETE FROM watcher_state")
+            conn.execute("DELETE FROM admin_accounts")  # the row added at startup
+            copied = {}
+            for table in _ALL_TABLES:
+                if table in existing:
+                    copied[table] = _copy_table(source, conn, table)
+            _add_later_columns(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            source.close()
+        _seed_admin(conn)
+    logger.info("Copied the SQLite database into Postgres: %s", copied)
+    return copied
+
+
+def _copy_table(source: sqlite3.Connection, conn, table: str) -> int:
+    from psycopg2.extras import execute_values
+
+    source_columns = [r[1] for r in source.execute(f"PRAGMA table_info({table})")]
+    target_columns = _column_names(conn, table)
+    columns = [c for c in source_columns if c in target_columns]
+    names = ", ".join(columns)
+    rows = source.execute(f"SELECT {names} FROM {table}")
+    cursor = conn.raw.cursor()
+    count = 0
+    while batch := rows.fetchmany(500):
+        execute_values(cursor, f"INSERT INTO {table} ({names}) VALUES %s", batch)
+        count += len(batch)
+    if "id" in columns:
+        cursor.execute(
+            f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+            f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
+        )
+    return count
+
 
 def get_watcher_state(key: str) -> str | None:
     """Read one value from the watcher key/value store.
@@ -316,12 +527,17 @@ def set_watcher_state(key: str, value: str) -> None:
         )
         conn.commit()
 
-def add_folder(drive_folder_id: str, drive_folder_url: str, label: str, admin_account_id=None) -> int:
+def add_folder(
+    drive_folder_id: str, drive_folder_url: str, label: str, admin_account_id=None,
+    church_id: int | None = None, event_name: str = "", event_date: str | None = None,
+    visibility: str = "private",
+) -> int:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO folders (drive_folder_id, drive_folder_url, label, admin_account_id) "
-            "VALUES (?, ?, ?, ?)",
-            (drive_folder_id, drive_folder_url, label, admin_account_id),
+            "INSERT INTO folders (drive_folder_id, drive_folder_url, label, admin_account_id, "
+            "church_id, event_name, event_date, visibility, share_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (drive_folder_id, drive_folder_url, label, admin_account_id,
+             church_id, event_name, event_date, visibility, new_share_code()),
         )
         conn.commit()
         return cur.lastrowid
@@ -335,6 +551,13 @@ def folder_exists(drive_folder_id: str) -> bool:
         return row is not None
 
 
+def get_folder_by_drive_id(drive_folder_id: str) -> sqlite3.Row | None:
+    with get_connection() as conn:
+        return conn.execute(
+            "SELECT * FROM folders WHERE drive_folder_id = ?", (drive_folder_id,)
+        ).fetchone()
+
+
 def folder_exists_for_admin(drive_folder_id: str, admin_account_id: int) -> bool:
     with get_connection() as conn:
         row = conn.execute(
@@ -342,16 +565,6 @@ def folder_exists_for_admin(drive_folder_id: str, admin_account_id: int) -> bool
             (drive_folder_id, admin_account_id),
         ).fetchone()
         return row is not None
-
-
-def delete_all_folders() -> None:
-    with get_connection() as conn:
-        conn.execute("DELETE FROM faces")
-        conn.execute("DELETE FROM photos")
-        conn.execute("DELETE FROM folders")
-        conn.execute("DELETE FROM clusters")
-        conn.execute("DELETE FROM audit_log")
-        conn.commit()
 
 
 def list_folders(admin_account_id=None) -> list[sqlite3.Row]:
@@ -400,6 +613,15 @@ def update_folder_progress(folder_id: int, processed_count: int, total_count: in
         conn.commit()
 
 
+def update_folder_failed_count(folder_id: int, failed_count: int) -> None:
+    """How many photos in the latest run couldn't be downloaded or read."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE folders SET failed_count = ? WHERE id = ?", (failed_count, folder_id)
+        )
+        conn.commit()
+
+
 def reset_stuck_processing_folders() -> None:
     """Deprecated as of Phase 7 §9 — main.py's startup hook now calls
     app.ingest_queue.reconcile_stuck_folders() instead, which only resets
@@ -417,6 +639,103 @@ def reset_stuck_processing_folders() -> None:
         conn.commit()
 
 
+def stored_files_for(
+    folder_id: int | None = None, program_id: int | None = None, photo_id: int | None = None
+) -> dict:
+    """Ids and storage keys behind every image kept for a folder, program or
+    photo, read before a delete so the files can be removed with the rows."""
+    column, value = next(
+        (c, v) for c, v in (("folder_id", folder_id), ("program_id", program_id), ("id", photo_id)) if v is not None
+    )
+    with get_connection() as conn:
+        photos = conn.execute(
+            f"SELECT drive_file_id, storage_key FROM photos WHERE {column} = ?", (value,)
+        ).fetchall()
+        faces = conn.execute(
+            f"SELECT id FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE {column} = ?)",
+            (value,),
+        ).fetchall()
+    return {
+        "drive_file_ids": [p["drive_file_id"] for p in photos],
+        "storage_keys": [p["storage_key"] for p in photos if p["storage_key"]],
+        "face_ids": [f["id"] for f in faces],
+    }
+
+
+def get_program_storage_keys(program_id: int, photo_ids: list[int]) -> list[str]:
+    """Storage keys for these photos, in the order given. Ids that no
+    longer exist or belong to another program are left out."""
+    if not photo_ids:
+        return []
+    marks = ",".join("?" for _ in photo_ids)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT id, storage_key FROM photos "
+            f"WHERE program_id = ? AND hidden = 0 AND storage_key IS NOT NULL AND id IN ({marks})",
+            (program_id, *photo_ids),
+        ).fetchall()
+    by_id = {r["id"]: r["storage_key"] for r in rows}
+    return [by_id[i] for i in photo_ids if i in by_id]
+
+
+def export_admin_backup(admin_id: int, path: Path) -> None:
+    """Write one organiser's own data to a new SQLite file, whichever
+    database the app runs on. Nobody else's rows are ever copied."""
+    own_photos = (
+        "(folder_id IN (SELECT id FROM folders WHERE admin_account_id = ?) "
+        "OR program_id IN (SELECT id FROM programs WHERE admin_account_id = ?))"
+    )
+    own = {
+        "admin_accounts": ("id = ?", 1),
+        "churches": ("id IN (SELECT church_id FROM church_members WHERE admin_account_id = ? AND status = 'approved')", 1),
+        "church_members": ("admin_account_id = ?", 1),
+        "programs": ("admin_account_id = ?", 1),
+        "folders": ("admin_account_id = ?", 1),
+        "clusters": ("admin_account_id = ?", 1),
+        "photos": (own_photos, 2),
+        "faces": (f"photo_id IN (SELECT id FROM photos WHERE {own_photos})", 2),
+        "audit_log": ("admin_account_id = ?", 1),
+        "drive_watches": ("admin_account_id = ?", 1),
+        "removal_requests": (f"photo_id IN (SELECT id FROM photos WHERE {own_photos})", 2),
+    }
+    dest = sqlite3.connect(path)
+    dest.row_factory = sqlite3.Row
+    try:
+        _create_schema(dest)
+        with get_connection() as conn:
+            for table in _ALL_TABLES:
+                if table not in own:
+                    continue
+                where, uses = own[table]
+                # Same order on both sides: a migrated table's columns can be
+                # in a different order from a new one's.
+                columns = sorted(_column_names(dest, table) & _column_names(conn, table))
+                names = ", ".join(columns)
+                marks = ", ".join("?" for _ in columns)
+                for row in conn.execute(f"SELECT {names} FROM {table} WHERE {where}", (admin_id,) * uses):
+                    dest.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", tuple(row))
+        dest.commit()
+    finally:
+        dest.close()
+
+
+def _delete_faces(conn, photos_sql: str, params: tuple) -> None:
+    """Delete the faces in these photos, and any person left with none."""
+    used = [
+        row[0] for row in conn.execute(
+            f"SELECT DISTINCT cluster_id FROM faces WHERE cluster_id IS NOT NULL AND photo_id IN ({photos_sql})",
+            params,
+        ).fetchall()
+    ]
+    conn.execute(f"DELETE FROM faces WHERE photo_id IN ({photos_sql})", params)
+    for cluster_id in used:
+        conn.execute(
+            "DELETE FROM clusters WHERE id = ? "
+            "AND NOT EXISTS (SELECT 1 FROM faces WHERE faces.cluster_id = clusters.id)",
+            (cluster_id,),
+        )
+
+
 def delete_folder(folder_id: int) -> None:
     """Delete a folder and everything under it: its photos, the faces
     detected in those photos, and any cluster assignments those faces
@@ -426,8 +745,9 @@ def delete_folder(folder_id: int) -> None:
     removal. Done as a single transaction so a crash mid-delete can't
     leave photos/faces orphaned from a folder row that no longer exists."""
     with get_connection() as conn:
+        _delete_faces(conn, "SELECT id FROM photos WHERE folder_id = ?", (folder_id,))
         conn.execute(
-            "DELETE FROM faces WHERE photo_id IN (SELECT id FROM photos WHERE folder_id = ?)",
+            "DELETE FROM removal_requests WHERE photo_id IN (SELECT id FROM photos WHERE folder_id = ?)",
             (folder_id,),
         )
         conn.execute("DELETE FROM photos WHERE folder_id = ?", (folder_id,))
@@ -441,6 +761,18 @@ def photo_exists(drive_file_id: str) -> bool:
             "SELECT 1 FROM photos WHERE drive_file_id = ?", (drive_file_id,)
         ).fetchone()
         return row is not None
+
+
+def known_drive_files(drive_file_ids: list[str]) -> set[str]:
+    """Which of these Drive files already have a photo row."""
+    found: set[str] = set()
+    with get_connection() as conn:
+        for start in range(0, len(drive_file_ids), 500):
+            chunk = drive_file_ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            rows = conn.execute(f"SELECT drive_file_id FROM photos WHERE drive_file_id IN ({marks})", chunk)
+            found.update(r[0] for r in rows.fetchall())
+    return found
 
 
 def add_photo(drive_file_id: str, folder_id: int) -> int:
@@ -595,7 +927,7 @@ def record_audit_log(action: str, detail: str = "", actor: str = "admin") -> Non
                 (actor, action, detail),
             )
             conn.commit()
-    except sqlite3.Error:
+    except DB_ERRORS:
         pass
 
 
@@ -606,22 +938,21 @@ def list_audit_log(limit: int = 200) -> list[sqlite3.Row]:
         ).fetchall()
 
 
-def list_audit_log_with_actors(limit: int = 500) -> list[dict]:
-    """Audit log entries enriched with the acting admin's email from
-    admin_accounts. Rows written before OAuth was added (or by the old
-    shared-password path) have admin_account_id IS NULL; the LEFT JOIN
-    leaves actor_email as NULL for those, and the template falls back to
-    the legacy actor text field."""
+def list_audit_log_with_actors(admin_account_id: int, limit: int = 500) -> list[dict]:
+    """One admin's own audit log entries, enriched with the acting admin's email from
+    admin_accounts. Rows from before OAuth have no owner
+    (admin_account_id IS NULL), so they aren't shown to anyone."""
     with get_connection() as conn:
         rows = conn.execute(
             """
             SELECT a.*, aa.email AS actor_email
             FROM audit_log a
             LEFT JOIN admin_accounts aa ON a.admin_account_id = aa.id
+            WHERE a.admin_account_id = ?
             ORDER BY a.created_at DESC
             LIMIT ?
             """,
-            (limit,),
+            (admin_account_id, limit),
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -631,6 +962,16 @@ def assign_face_cluster(face_id: int, cluster_id: int | None) -> None:
         conn.execute(
             "UPDATE faces SET cluster_id = ? WHERE id = ?", (cluster_id, face_id)
         )
+        conn.commit()
+
+
+def assign_faces_cluster(face_ids: list[int], cluster_id: int | None) -> None:
+    """assign_face_cluster for many faces at once."""
+    with get_connection() as conn:
+        for start in range(0, len(face_ids), 500):
+            chunk = face_ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            conn.execute(f"UPDATE faces SET cluster_id = ? WHERE id IN ({marks})", (cluster_id, *chunk))
         conn.commit()
 
 
@@ -730,7 +1071,7 @@ def all_faces_with_photo_info(program_id: int | None = None, folder_id: int | No
                 FROM faces fc
                 JOIN photos p ON p.id = fc.photo_id
                 JOIN folders f ON f.id = p.folder_id
-                WHERE p.folder_id = ?
+                WHERE p.folder_id = ? AND p.hidden = 0
                 """,
                 (folder_id,),
             ).fetchall()
@@ -742,10 +1083,24 @@ def all_faces_with_photo_info(program_id: int | None = None, folder_id: int | No
                 FROM faces fc
                 JOIN photos p ON p.id = fc.photo_id
                 LEFT JOIN folders f ON f.id = p.folder_id
-                WHERE p.program_id = ?
+                WHERE p.program_id = ? AND p.hidden = 0
                 """,
                 (program_id,),
             ).fetchall()
+
+
+def faces_version(program_id: int | None = None, folder_id: int | None = None) -> tuple:
+    """Changes whenever the result of all_faces_with_photo_info would, so
+    matching can keep a folder's faces in memory between selfies."""
+    column, value = ("folder_id", folder_id) if folder_id is not None else ("program_id", program_id)
+    with get_connection() as conn:
+        row = conn.execute(
+            f"""SELECT COUNT(*) AS n, COALESCE(MAX(fc.id), 0) AS newest, COALESCE(SUM(fc.id), 0) AS total
+            FROM faces fc JOIN photos p ON p.id = fc.photo_id
+            WHERE p.{column} = ? AND p.hidden = 0""",
+            (value,),
+        ).fetchone()
+        return (row["n"], row["newest"], int(row["total"]))
 
 
 def list_clusters_with_centroid_and_count(admin_account_id: int | None = None) -> list[sqlite3.Row]:
@@ -926,115 +1281,61 @@ def list_clusters_grouped_by_folder(admin_account_id: int | None = None) -> list
                 (admin_account_id,),
             ).fetchall()
 
+        # Read once for every folder: one query per person would be slow on a
+        # database that isn't on this machine.
+        by_folder: dict[int, list] = {}
+        totals: dict[int, int] = {}
+        for face in conn.execute(
+            """
+            SELECT fc.id AS face_id, fc.cluster_id, fc.bounding_box, p.drive_file_id, p.folder_id
+            FROM faces fc
+            JOIN photos p ON p.id = fc.photo_id
+            JOIN folders f ON f.id = p.folder_id
+            WHERE CAST(? AS INTEGER) IS NULL OR f.admin_account_id = ?
+            ORDER BY fc.id
+            """,
+            (admin_account_id, admin_account_id),
+        ).fetchall():
+            by_folder.setdefault(face["folder_id"], []).append(face)
+            if face["cluster_id"] is not None:
+                totals[face["cluster_id"]] = totals.get(face["cluster_id"], 0) + 1
+
         result = []
         for folder in folders:
             folder_id = folder["id"]
 
-            cluster_rows = conn.execute(
-                """
-                SELECT fc.cluster_id AS cluster_id, MIN(fc.id) AS first_face_id
-                FROM faces fc
-                JOIN photos p ON p.id = fc.photo_id
-                JOIN clusters c ON c.id = fc.cluster_id
-                WHERE p.folder_id = ? AND fc.cluster_id IS NOT NULL
-                  AND (c.admin_account_id IS NULL OR c.admin_account_id = ?)
-                GROUP BY fc.cluster_id
-                """,
-                (folder_id, admin_account_id),
-            ).fetchall() if admin_account_id is not None else conn.execute(
-                """
-                SELECT fc.cluster_id AS cluster_id, MIN(fc.id) AS first_face_id
-                FROM faces fc
-                JOIN photos p ON p.id = fc.photo_id
-                WHERE p.folder_id = ? AND fc.cluster_id IS NOT NULL
-                GROUP BY fc.cluster_id
-                """,
-                (folder_id,),
-            ).fetchall()
+            in_folder = by_folder.get(folder_id, [])
+            groups: dict[int, list] = {}
+            for face in in_folder:
+                if face["cluster_id"] is not None:
+                    groups.setdefault(face["cluster_id"], []).append(face)
 
-            unclustered_rows = conn.execute(
-                """
-                SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
-                FROM faces fc
-                JOIN photos p ON p.id = fc.photo_id
-                JOIN folders f ON f.id = p.folder_id
-                WHERE p.folder_id = ? AND fc.cluster_id IS NULL
-                ORDER BY fc.id
-                """,
-                (folder_id,),
-            ).fetchall()
-
-            # One combined, first-seen-ordered sequence: real clusters and
-            # still-unclustered faces interleaved by the face id that first
-            # put them on this folder's radar, so "Person #N" advances the
-            # same way an admin scrolling ingested photos in order would.
-            pending = [
-                {"kind": "cluster", "cluster_id": row["cluster_id"], "sort_key": row["first_face_id"]}
-                for row in cluster_rows
-            ] + [
-                {"kind": "unclustered", "face_id": row["face_id"], "sort_key": row["face_id"]}
-                for row in unclustered_rows
-            ]
-            pending.sort(key=lambda item: item["sort_key"])
-
+            # One sequence for grouped and ungrouped faces, in the order they
+            # were first seen, so each person has one number in this folder.
             items = []
-            for number, entry in enumerate(pending, start=1):
-                if entry["kind"] == "cluster":
-                    cluster_id = entry["cluster_id"]
-                    face_count_in_folder = conn.execute(
-                        """
-                        SELECT COUNT(*) AS n FROM faces fc
-                        JOIN photos p ON p.id = fc.photo_id
-                        WHERE fc.cluster_id = ? AND p.folder_id = ?
-                        """,
-                        (cluster_id, folder_id),
-                    ).fetchone()["n"]
-                    total_face_count = conn.execute(
-                        "SELECT COUNT(*) AS n FROM faces WHERE cluster_id = ?",
-                        (cluster_id,),
-                    ).fetchone()["n"]
-                    representative = conn.execute(
-                        """
-                        SELECT fc.id AS face_id, fc.bounding_box, p.drive_file_id, f.label AS folder_label
-                        FROM faces fc
-                        JOIN photos p ON p.id = fc.photo_id
-                        JOIN folders f ON f.id = p.folder_id
-                        WHERE fc.cluster_id = ? AND p.folder_id = ?
-                        ORDER BY fc.id
-                        LIMIT 1
-                        """,
-                        (cluster_id, folder_id),
-                    ).fetchone()
-                    items.append(
-                        {
-                            "type": "cluster",
-                            "number": number,
-                            "cluster_id": cluster_id,
-                            "face_count_in_folder": face_count_in_folder,
-                            "total_face_count": total_face_count,
-                            "representative": dict(representative) if representative else None,
-                        }
-                    )
-                else:
-                    face_row = next(r for r in unclustered_rows if r["face_id"] == entry["face_id"])
-                    items.append(
-                        {
-                            "type": "unclustered",
-                            "number": number,
-                            "face_id": face_row["face_id"],
-                            "bounding_box": face_row["bounding_box"],
-                            "drive_file_id": face_row["drive_file_id"],
-                            "folder_label": face_row["folder_label"],
-                        }
-                    )
-
-            result.append(
-                {
-                    "folder_id": folder_id,
+            numbered: set[int] = set()
+            for face in in_folder:
+                cluster_id = face["cluster_id"]
+                shown = {
+                    "face_id": face["face_id"],
+                    "bounding_box": face["bounding_box"],
+                    "drive_file_id": face["drive_file_id"],
                     "folder_label": folder["label"],
-                    "cards": items,
                 }
-            )
+                if cluster_id is None:
+                    items.append({"type": "unclustered", "number": len(items) + 1, **shown})
+                elif cluster_id not in numbered:
+                    numbered.add(cluster_id)
+                    items.append({
+                        "type": "cluster",
+                        "number": len(items) + 1,
+                        "cluster_id": cluster_id,
+                        "face_count_in_folder": len(groups[cluster_id]),
+                        "total_face_count": totals[cluster_id],
+                        "representative": shown,
+                    })
+
+            result.append({"folder_id": folder_id, "folder_label": folder["label"], "cards": items})
         return result
 
 
@@ -1123,27 +1424,21 @@ def list_unclustered_faces(limit: int = 200, admin_account_id: int | None = None
         return [dict(r) for r in rows]
 
 
-def list_unclustered_faces_with_embeddings() -> list[sqlite3.Row]:
-    """Every face DBSCAN left as "noise" (cluster_id IS NULL), with its
-    embedding and originating photo, for the live-selfie matching path
-    (Phase 5). These are people who only have a single ingested photo so
-    far — DBSCAN can't form a real 2+-member cluster for them (see
-    list_unclustered_faces), so they'd otherwise never appear in
-    list_clusters_with_centroid() and could never be matched by
-    /find/capture no matter how good the selfie is. matching.py treats
-    each of these as its own singleton "cluster of one" candidate,
-    compared directly by embedding distance (no centroid to average,
-    since there's only the one embedding) alongside real clusters."""
+def list_unclustered_faces_with_embeddings(admin_account_id: int | None = None) -> list[sqlite3.Row]:
+    """Faces with no person yet, for incremental clustering to pair a new
+    face with. Pass the owner, so one organiser's face can never be grouped
+    with (and shown to) another organiser's."""
     with get_connection() as conn:
         return conn.execute(
             """
-            SELECT fc.id AS face_id, fc.embedding, p.drive_file_id, f.label AS folder_label
+            SELECT fc.id AS face_id, fc.embedding
             FROM faces fc
             JOIN photos p ON p.id = fc.photo_id
             JOIN folders f ON f.id = p.folder_id
-            WHERE fc.cluster_id IS NULL
+            WHERE fc.cluster_id IS NULL AND f.admin_account_id = ?
             ORDER BY fc.id
-            """
+            """,
+            (admin_account_id,),
         ).fetchall()
 
 
@@ -1159,6 +1454,16 @@ def count_unclustered_faces() -> int:
             "SELECT COUNT(*) AS n FROM faces WHERE cluster_id IS NULL"
         ).fetchone()
         return row["n"]
+
+
+def admin_owns_photo(drive_file_id: str, admin_account_id: int) -> bool:
+    with get_connection() as conn:
+        return conn.execute(
+            """SELECT 1 FROM photos p LEFT JOIN folders f ON f.id = p.folder_id
+            LEFT JOIN programs pr ON pr.id = p.program_id
+            WHERE p.drive_file_id = ? AND (f.admin_account_id = ? OR pr.admin_account_id = ?)""",
+            (drive_file_id, admin_account_id, admin_account_id),
+        ).fetchone() is not None
 
 
 def get_face_with_photo(face_id: int, admin_account_id: int | None = None) -> sqlite3.Row | None:
@@ -1201,25 +1506,6 @@ def get_face_with_photo(face_id: int, admin_account_id: int | None = None) -> sq
 # Programs (event-photo-flow-with-oauth)
 # ---------------------------------------------------------------------------
 
-def get_active_programs() -> list[dict]:
-    """All programs with status='active', newest first."""
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM programs WHERE status = 'active' ORDER BY created_at DESC"
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
-def get_all_programs() -> list[dict]:
-    """All programs regardless of status, newest first. Used by the admin
-    events dashboard so inactive programs remain visible and manageable."""
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM programs ORDER BY created_at DESC"
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
 def get_program(program_id: int) -> dict | None:
     """Single program row or None."""
     with get_connection() as conn:
@@ -1229,15 +1515,43 @@ def get_program(program_id: int) -> dict | None:
         return dict(row) if row else None
 
 
-def insert_program(name: str, admin_account_id: int | None = None) -> int:
-    """Insert a new program and return its id."""
+def list_admin_programs(admin_id: int) -> list[dict]:
+    """One organiser's events, whatever their status, newest first."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT p.*, c.name AS church_name FROM programs p
+            LEFT JOIN churches c ON c.id = p.church_id
+            WHERE p.admin_account_id = ? ORDER BY COALESCE(p.event_date, p.created_at) DESC, p.id DESC""",
+            (admin_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def insert_program(
+    name: str, admin_account_id: int | None = None, church_id: int | None = None,
+    event_date: str | None = None, visibility: str = "private",
+) -> int:
+    """Insert a new event and return its id. The organiser has just confirmed
+    they may share these photos, so that moment is recorded too."""
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO programs (name, admin_account_id) VALUES (?, ?)",
-            (name, admin_account_id),
+            "INSERT INTO programs (name, admin_account_id, church_id, event_date, visibility, share_code, consent_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, datetime('now'))",
+            (name, admin_account_id, church_id, event_date, visibility, new_share_code()),
         )
         conn.commit()
         return cur.lastrowid
+
+
+def delete_program(program_id: int) -> None:
+    """Delete an event with its photos and faces, in one transaction."""
+    photos = "SELECT id FROM photos WHERE program_id = ?"
+    with get_connection() as conn:
+        _delete_faces(conn, photos, (program_id,))
+        conn.execute(f"DELETE FROM removal_requests WHERE photo_id IN ({photos})", (program_id,))
+        conn.execute("DELETE FROM photos WHERE program_id = ?", (program_id,))
+        conn.execute("DELETE FROM programs WHERE id = ?", (program_id,))
+        conn.commit()
 
 
 def set_program_status(program_id: int, status: str) -> None:
@@ -1327,6 +1641,7 @@ def insert_program_photo(
     program_id: int,
     storage_key: str,
     file_id: str | None = None,
+    faces_status: str = "done",
 ) -> int:
     """Insert a photo row for a program upload. drive_file_id is set to
     storage_key when no explicit file_id is supplied (the column has a
@@ -1340,10 +1655,10 @@ def insert_program_photo(
     with get_connection() as conn:
         cur = conn.execute(
             """
-            INSERT INTO photos (drive_file_id, folder_id, program_id, storage_key)
-            VALUES (?, NULL, ?, ?)
+            INSERT INTO photos (drive_file_id, folder_id, program_id, storage_key, faces_status)
+            VALUES (?, NULL, ?, ?, ?)
             """,
-            (effective_file_id, program_id, storage_key),
+            (effective_file_id, program_id, storage_key, faces_status),
         )
         conn.commit()
         return cur.lastrowid
@@ -1379,5 +1694,5 @@ def insert_audit_log_v2(
                 (effective_actor, action, detail, admin_account_id),
             )
             conn.commit()
-    except sqlite3.Error:
+    except DB_ERRORS:
         pass

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Service" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "church" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form" style="max-width:48rem">
+    <a href="/admin/church" class="back-link">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+      Back to Church photos
+    </a>
+    {% include "_messages.html" %}
+    <div class="page-head">
+      <span class="eyebrow">Church photos</span>
+      <h1>{{ folder.event_name or folder.label }}</h1>
+    </div>
+    {% if folder.status != "processed" %}<div class="notice notice-privacy">The link works once this folder has been processed.</div>{% endif %}
+    {% set visibility = folder.visibility %}
+    {% include "_share_panel.html" %}
+    {% set edit_url = "/admin/folders/" ~ folder.id ~ "/edit" %}
+    {% set event_name = folder.event_name or "Church service" %}
+    {% include "_event_details_form.html" %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

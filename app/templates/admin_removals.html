@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Removal requests" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "removals" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-wide">
+    <div class="page-head">
+      <span class="eyebrow">Removal requests</span>
+      <h1>Photos guests asked you to remove</h1>
+      <p class="lede">Each one is already hidden from guests. Remove it for good, or put it back.</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    {% if requests %}
+    <div class="removal-grid">
+      {% for r in requests %}
+      <div class="panel removal">
+        <img src="/admin/removals/{{ r.id }}/photo" alt="Photo from {{ r.event_name }}" loading="lazy">
+        <p><strong>{{ r.event_name }}</strong><span class="hint" style="display:block">Asked on {{ r.created_at | nice_date }}</span></p>
+        <div class="row-actions">
+          <form method="post" action="/admin/removals/{{ r.id }}/remove" onsubmit="return window.confirm('Remove this photo for good?')"><button type="submit" class="btn btn-small btn-danger">Remove for good</button></form>
+          <form method="post" action="/admin/removals/{{ r.id }}/restore"><button type="submit" class="btn btn-small btn-secondary">Put it back</button></form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="panel"><p class="empty-state">No requests waiting.</p></div>
+    {% endif %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

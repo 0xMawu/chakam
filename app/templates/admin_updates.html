@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Automatic updates" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "updates" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form" style="max-width:48rem">
+    <div class="page-head">
+      <span class="eyebrow">Automatic updates</span>
+      <h1>Add photos without lifting a finger</h1>
+      <p class="lede">Chakam checks your Google Drive folder every {{ minutes }} minute{{ "" if minutes == 1 else "s" }} and adds each new service by itself.</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    {% if watch %}
+    <div class="panel">
+      <div class="title-row">
+        <h2>Your folder</h2>
+        <span class="badge {{ 'active' if watch.enabled else 'inactive' }}">{{ "On" if watch.enabled else "Off" }}</span>
+      </div>
+      <p class="hint"><a href="https://drive.google.com/drive/folders/{{ watch.parent_folder_id }}" target="_blank" rel="noopener noreferrer">Open the folder in Google Drive</a>. Last checked: {{ watch.last_checked ~ " (GMT)" if watch.last_checked else "not yet" }}.</p>
+      {% if watch.last_error and watch.enabled %}<div class="notice error">{{ watch.last_error }}</div>{% endif %}
+      <div class="row-actions">
+        {% if watch.enabled %}
+        <form method="post" action="/admin/updates/check"><button type="submit" class="btn btn-small">Check now</button></form>
+        <form method="post" action="/admin/updates/off"><button type="submit" class="btn btn-small btn-secondary">Turn off</button></form>
+        {% else %}
+        <form method="post" action="/admin/updates/on"><button type="submit" class="btn btn-small">Turn on</button></form>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="panel">
+      <h2>How to set it up</h2>
+      <ol class="steps">
+        <li>In Google Drive, make one main folder for your church's photos.</li>
+        <li>Inside it, make a folder for each service and name it with the date, like <strong>2026-12-20</strong> or <strong>20 December 2026</strong>.</li>
+        <li>Inside each date, make a folder named <strong>outside</strong> and put the photos you want to share there. Chakam ignores photos anywhere else, so you can keep private ones next to it.</li>
+        <li>Share the main folder with <code class="copyable">{{ share_address }}</code> as a <strong>Viewer</strong>.</li>
+        <li>If the main folder belongs to another Google account, make an empty folder named <code class="copyable">{{ proof_code }}</code> inside it. That shows it's yours to share.</li>
+        <li>Paste the main folder's link below and turn it on.</li>
+      </ol>
+    </div>
+
+    <{{ "details" if watch else "div" }} class="panel"{{ " open" if watch and values }}>
+      {% if watch %}<summary>Use a different folder</summary>{% endif %}
+      <form method="post" action="/admin/updates">
+        {% include "_church_field.html" %}
+        <div class="field">
+          <label for="drive_link">Main folder's link</label>
+          <input type="url" id="drive_link" name="drive_link" value="{{ values.drive_link | default('') }}" placeholder="https://drive.google.com/drive/folders/..." required>
+        </div>
+        {% set visibility = values.visibility | default("private") %}
+        {% include "_visibility_field.html" %}
+        {% include "_consent_field.html" %}
+        <div class="form-actions"><button type="submit" class="btn">Turn on automatic updates</button></div>
+      </form>
+    </{{ "details" if watch else "div" }}>
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

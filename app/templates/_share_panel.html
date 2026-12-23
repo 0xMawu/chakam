@@ -1,0 +1,23 @@
+    <div class="panel">
+      <h2>Share with guests</h2>
+      <p class="hint">{{ "Anyone with this link can open the event and find photos of themselves." if visibility != "public" else "Guests can find this on your church's page, or use this link." }}</p>
+      <div class="share-row">
+        <img class="share-qr" src="{{ share.qr }}" alt="QR code for this event's link" width="180" height="180">
+        <div class="share-link">
+          <label for="share-url">Link</label>
+          <input type="text" id="share-url" value="{{ share.url }}" readonly onfocus="this.select()">
+          <div class="form-actions">
+            <button type="button" class="btn btn-small" id="copy-link">Copy link</button>
+            <a class="btn btn-small btn-secondary" href="{{ share.qr }}" download="chakam-qr-code.png">Download QR code</a>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+      document.getElementById('copy-link').addEventListener('click', async function () {
+        var box = document.getElementById('share-url');
+        try { await navigator.clipboard.writeText(box.value); }
+        catch (e) { box.focus(); box.select(); document.execCommand('copy'); }
+        this.textContent = 'Copied';
+      });
+    </script>
