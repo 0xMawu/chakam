@@ -1,0 +1,5 @@
+{# Switches between finding a church and finding an event. Set by first. #}
+    <nav class="tabs" aria-label="Search by">
+      <a href="/find?{{ {'country': country, 'region': region} | urlencode }}"{{ ' class="is-active" aria-current="page"' | safe if by == "church" }}>By church</a>
+      <a href="/find?{{ {'by': 'event', 'country': country, 'region': region} | urlencode }}"{{ ' class="is-active" aria-current="page"' | safe if by == "event" }}>By event</a>
+    </nav>

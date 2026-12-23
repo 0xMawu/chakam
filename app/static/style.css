@@ -229,6 +229,12 @@ html.dark .theme-toggle .i-moon { display: none; }
 .stack { display: grid; gap: 14px; list-style: none; margin: 0; padding: 0; }
 .stack-sm { gap: 12px; }
 
+/* Two ways to search (guest pages) */
+.tabs { display: flex; gap: 6px; margin-bottom: 22px; padding: 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--secondary); }
+.tabs a { flex: 1; padding: 10px 16px; border-radius: 999px; color: var(--muted-foreground); font-size: 15px; font-weight: 600; text-align: center; text-decoration: none; }
+.tabs a:hover { color: var(--foreground); }
+.tabs a.is-active { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+
 /* Row-style link (service dates, event programs) */
 .row-card { padding: 18px 22px; border-radius: var(--radius-xl); }
 .row-card .row-date { display: block; font-size: 13px; font-weight: 600; color: var(--primary); }

@@ -1178,9 +1178,9 @@ def _back_to_church(event: dict) -> str:
 
 
 @app.get("/find", response_class=HTMLResponse)
-def find_church(request: Request, country: str | None = None, region: str | None = None, q: str = ""):
-    """Where guests start: pick a country and region, then their church. The
-    last choice is remembered on their device."""
+def find_church(request: Request, country: str | None = None, region: str | None = None, q: str = "", by: str = "church"):
+    """Where guests start: pick a country and region, then search by church
+    or by event. The last place chosen is remembered on their device."""
     remembered = request.session.get("place") or {}
     if country is None:
         country, region = remembered.get("country", churches.DEFAULT_COUNTRY), remembered.get("region", "")
@@ -1193,19 +1193,34 @@ def find_church(request: Request, country: str | None = None, region: str | None
     my_church = churches.get(request.session["church_id"]) if request.session.get("church_id") else None
     if my_church and my_church["status"] != "approved":
         my_church = None
-    found = churches.list_public(country, region, q[:100])
+    search = q[:100].strip()
+    context = {
+        "request": request,
+        "countries": churches.countries(),
+        "country": country,
+        "regions": churches.regions(country),
+        "region": region,
+        "search": search,
+        "my_church": my_church,
+    }
+    if by == "event":
+        events = churches.search_events(country, region, search)
+        elsewhere = not events and bool(search)
+        if elsewhere:
+            events = churches.search_events(search=search)
+        listed = guest_event_list(events)
+        return templates.TemplateResponse(
+            "find_events.html",
+            {**context, "events": listed[:100], "more": max(0, len(listed) - 100), "elsewhere": elsewhere},
+        )
+
+    found = churches.list_public(country, region, search)
     return templates.TemplateResponse(
         "find_menu.html",
         {
-            "request": request,
-            "countries": churches.countries(),
-            "country": country,
-            "regions": churches.regions(country),
-            "region": region,
-            "search": q[:100],
+            **context,
             "churches": found[:100],
             "more": max(0, len(found) - 100),
-            "my_church": my_church,
             "unassigned": guest_event_list(churches.public_events(None)),
         },
     )

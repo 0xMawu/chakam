@@ -21,7 +21,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from app import churches, clustering, database, ingest_queue
-from app.labels import format_date, format_service_label, parse_date
+from app.labels import SERVICE_NAME, format_date, format_service_label, parse_date
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ def check_watch(watch: dict) -> None:
                 f"{label} (Auto)",
                 admin_account_id=watch["admin_account_id"],
                 church_id=watch["church_id"],
-                event_name="Church service" if day else label,
+                event_name=SERVICE_NAME if day else label,
                 event_date=day.isoformat() if day else None,
                 visibility=watch["visibility"],
             )

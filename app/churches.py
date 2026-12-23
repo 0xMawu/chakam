@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app import database
+from app.labels import SERVICE_NAME, format_timestamp_date, parse_date
 
 DEFAULT_COUNTRY = "GH"
 _PLACES_FILE = Path(__file__).parent / "static" / "places.json"
@@ -172,6 +173,47 @@ def public_events(church_id: int | None) -> list[dict]:
             "AND status IN ('processed', 'processing', 'paused')", params
         ).fetchall()
     return [{**dict(p), "kind": "program"} for p in programs] + [{**dict(f), "kind": "folder"} for f in folders]
+
+
+def search_events(country: str = "", region: str = "", search: str = "") -> list[dict]:
+    """Public events at any approved church, for guests who know the event
+    but not the church. Every word they typed has to appear in the event's
+    name or date, or in its church's name or town. Ordinary church services
+    are left out: those are found through the church."""
+    place, params = "", []
+    if country:
+        place += " AND c.country = ?"
+        params.append(country)
+    if region:
+        place += " AND c.region = ?"
+        params.append(region)
+    listed = f"e.visibility = 'public' AND (e.church_id IS NULL OR (c.status = 'approved'{place}))"
+    found = []
+    with database.get_connection() as conn:
+        for kind, table, ready in (
+            ("program", "programs", "e.status = 'active'"),
+            ("folder", "folders", "e.status IN ('processed', 'processing', 'paused')"),
+        ):
+            rows = conn.execute(
+                f"""SELECT e.*, c.name AS church_name, c.town AS church_town
+                FROM {table} e LEFT JOIN churches c ON c.id = e.church_id
+                WHERE {ready} AND {listed}""",
+                params,
+            ).fetchall()
+            found += [{**dict(r), "kind": kind} for r in rows]
+    words = _simplify(search).split()
+    matches = []
+    for event in found:
+        name = event["name"] if event["kind"] == "program" else event["event_name"]
+        if event["kind"] == "folder" and (not name or _simplify(name) == _simplify(SERVICE_NAME) or parse_date(name)):
+            continue
+        when = event["event_date"] or (event["created_at"][:10] if event["kind"] == "program" else "")
+        text = _simplify(" ".join(filter(None, (
+            name, format_timestamp_date(when), event["church_name"], event["church_town"],
+        ))))
+        if all(word in text for word in words):
+            matches.append(event)
+    return matches
 
 
 def find_by_share_code(code: str) -> tuple[str, dict] | None:

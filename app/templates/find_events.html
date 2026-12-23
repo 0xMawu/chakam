@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Find an event" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "find" %}
+  {% include "_guest_nav.html" %}
+
+  <main class="page">
+    <div class="page-head">
+      <span class="eyebrow">Find my photos</span>
+      <h1>Which event were you at?</h1>
+      <p class="lede">Search for a wedding, conference, camp or any other event. Got a link or QR code from the organiser? Open that instead.</p>
+    </div>
+
+    {% set by = "event" %}
+    {% include "_find_tabs.html" %}
+
+    <form method="get" action="/find" class="panel" id="find-form">
+      <input type="hidden" name="by" value="event">
+      <div class="field">
+        <label for="q">Event name</label>
+        <input type="text" id="q" name="q" value="{{ search }}" maxlength="100" placeholder="Event, church, town or date">
+      </div>
+      {% set any_region = true %}
+      {% include "_place_fields.html" %}
+      <button type="submit" class="btn">Show events</button>
+    </form>
+
+    <div id="results">
+    {% if events %}
+      {% if elsewhere %}<p class="hint" style="margin-bottom:14px">Nothing matched in the place you chose, but we found this somewhere else.</p>{% endif %}
+      {% include "_event_list.html" %}
+      {% if more %}<p class="hint">{{ more }} more. Type part of the name to narrow it down.</p>{% endif %}
+    {% else %}
+      <div class="card empty-card">
+        <h2>No events found</h2>
+        <p>{{ "Try a shorter name, or just one word of it." if search else "None are listed here yet. Try all regions." }} Some events are private and only open with the organiser's link or QR code. Regular services are listed under their church.</p>
+      </div>
+    {% endif %}
+    </div>
+  </main>
+
+  {% include "_foot.html" %}
+  <script src="/static/places.js"></script>
+</body>
+</html>

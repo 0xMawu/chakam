@@ -12,8 +12,11 @@
     <div class="page-head">
       <span class="eyebrow">Find my photos</span>
       <h1>Which church were you at?</h1>
-      <p class="lede">Choose the region, then the church. Got a link or QR code from your church? Open that instead.</p>
+      <p class="lede">Choose the region, then the church, or search by event instead. Got a link or QR code from your church? Open that instead.</p>
     </div>
+
+    {% set by = "church" %}
+    {% include "_find_tabs.html" %}
 
     {% if my_church %}
     <a class="link-card" href="/church/{{ my_church.id }}" style="margin-bottom:22px">
