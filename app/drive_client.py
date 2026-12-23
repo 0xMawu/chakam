@@ -17,6 +17,8 @@ import os
 import socket
 from dataclasses import dataclass
 
+from app.images import PHOTO_EXTENSIONS, RAW_EXTENSIONS
+
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
@@ -29,15 +31,10 @@ SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 # socket timeout so any such call fails loudly instead.
 socket.setdefaulttimeout(30)
 
-# Drive mime types we treat as processable images. Google Docs/Sheets/etc.
-# living in the same folder are silently skipped, not errored.
-_IMAGE_MIME_TYPES = {
-    "image/jpeg",
-    "image/jpg",
-    "image/png",
-    "image/heic",
-    "image/webp",
-}
+# Drive calls some camera files plain data, so those are told by their name.
+# Google Docs, videos and so on in the same folder are silently skipped.
+_PLAIN_DATA = "application/octet-stream"
+_NOT_PHOTOS = {"image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"}
 
 
 class DriveConfigError(RuntimeError):
@@ -159,8 +156,10 @@ def list_images_in_folder(folder_id: str) -> list[DriveImage]:
     service = _get_service()
     images: list[DriveImage] = []
     page_token = None
-    mime_clause = " or ".join(f"mimeType='{m}'" for m in _IMAGE_MIME_TYPES)
-    query = f"'{folder_id}' in parents and trashed = false and ({mime_clause})"
+    query = (
+        f"'{folder_id}' in parents and trashed = false "
+        f"and (mimeType contains 'image/' or mimeType = '{_PLAIN_DATA}')"
+    )
 
     while True:
         response = (
@@ -182,12 +181,26 @@ def list_images_in_folder(folder_id: str) -> list[DriveImage]:
             .execute()
         )
         for f in response.get("files", []):
+            if f["mimeType"] in _NOT_PHOTOS:
+                continue
+            if f["mimeType"] == _PLAIN_DATA and not f["name"].lower().endswith(PHOTO_EXTENSIONS):
+                continue
             images.append(DriveImage(file_id=f["id"], name=f["name"], mime_type=f["mimeType"]))
         page_token = response.get("nextPageToken")
         if not page_token:
             break
 
-    return images
+    return _without_raw_twins(images)
+
+
+def _without_raw_twins(images: list[DriveImage]) -> list[DriveImage]:
+    """Cameras often save each shot twice, as IMG_1.CR2 and IMG_1.JPG. Keeps
+    the ordinary one, so guests don't see every photo twice."""
+    def split(image):
+        return os.path.splitext(image.name.lower())
+
+    finished = {split(i)[0] for i in images if split(i)[1] not in RAW_EXTENSIONS}
+    return [i for i in images if split(i)[1] not in RAW_EXTENSIONS or split(i)[0] not in finished]
 
 
 def download_image_bytes(file_id: str) -> bytes:

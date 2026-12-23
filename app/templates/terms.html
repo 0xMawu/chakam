@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Terms of service" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% include "_admin_nav.html" if signed_in else "_guest_nav.html" %}
+
+  <main class="page">
+    <div class="page-head">
+      <span class="eyebrow">Effective 23rd December, 2026</span>
+      <h1>Terms of service</h1>
+    </div>
+
+    <article class="panel legal">
+      <details class="contents">
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#the-main-points">The main points</a></li>
+          <li><a href="#what-chakam-does">What Chakam does</a></li>
+          <li><a href="#rules-for-everyone">Rules for everyone</a></li>
+          <li><a href="#guests">Guests</a></li>
+          <li><a href="#organisers">Organisers</a></li>
+          <li><a href="#who-owns-the-photos">Who owns the photos</a></li>
+          <li><a href="#reporting-a-photo-or-copyright-problem">Reporting a photo or copyright problem</a></li>
+          <li><a href="#removing-content-and-closing-accounts">Removing content and closing accounts</a></li>
+          <li><a href="#what-we-cant-promise">What we can’t promise</a></li>
+          <li><a href="#responsibility-for-loss">Responsibility for loss</a></li>
+          <li><a href="#changes-to-these-terms">Changes to these terms</a></li>
+          <li><a href="#law-and-disputes">Law and disputes</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ul>
+      </details>
+      <p>These terms are the agreement between you and Mawuenam Kofi Anyawoe (“we” and “us”), who runs Chakam at https://chakam.up.railway.app. By using Chakam, you agree to them. If you don’t agree, please don’t use it. Our <a href="/privacy">privacy policy</a> explains how we handle personal information.</p>
+      <h2 id="the-main-points">The main points</h2>
+      <ul>
+      <li><strong>Guests:</strong> only search for yourself, or for a child you are responsible for.</li>
+      <li><strong>Organisers:</strong> only add photos you have permission to share, and tell people they will be matched by face.</li>
+      <li><strong>Your photos stay yours.</strong> You only let us use them to run Chakam.</li>
+      <li><strong>Matching can be wrong,</strong> and we can’t promise that Chakam will always be available.</li>
+      <li><strong>We can remove</strong> photos, events, churches or accounts that break these terms.</li>
+      </ul>
+      <h2 id="what-chakam-does">What Chakam does</h2>
+      <p>Chakam helps people find photos of themselves from church services and events. <strong>Organisers</strong> add photos for a church. <strong>Guests</strong> choose an event and take a selfie, and Chakam shows the photos that appear to include them. {% if plans.enabled() %}Chakam is free for guests. Churches can use a limited free plan or <a href="#paid-plans">pay for more</a>.{% else %}Chakam is currently free. If we ever introduce charges, we’ll tell you first, and you won’t be charged unless you agree.{% endif %}</p>
+      <h2 id="rules-for-everyone">Rules for everyone</h2>
+      <p>You must not:</p>
+      <ul>
+      <li>search for another person’s face without their permission, including by showing the camera a picture of them</li>
+      <li>use Chakam to identify, follow, harass, embarrass or discriminate against anyone</li>
+      <li>share someone else’s photos in a way that could harm them</li>
+      <li>share a private event link with people the organiser wouldn’t expect to have it</li>
+      <li>copy photos or face data in bulk, try to get around limits, or try to reach information that isn’t yours</li>
+      <li>upload anything illegal, harmful or sexually explicit, or anything that endangers a child</li>
+      <li>damage Chakam, overload it or interfere with how it works</li>
+      </ul>
+      <h2 id="guests">Guests</h2>
+      <p>You don’t need an account. If you are under 18, only take a selfie with permission from a parent or guardian.</p>
+      <p>The photos you find are for personal use. The photographer or church may own the copyright, so ask the organiser before using them commercially. Photos often include other people. Think about them before you post one publicly.</p>
+      <p>To have a photo of you removed, open it and choose <strong>Remove this photo</strong>. Please use this only for photos of yourself or a child you are responsible for.</p>
+      <h2 id="organisers">Organisers</h2>
+      <h3 id="your-account">Your account</h3>
+      <p>You must be at least 18 and sign in with your own Google account. Keep that account secure, because you are responsible for what is done through it. You may only add a church that you are allowed to represent, and its details must be accurate.</p>
+      <p>We review new churches before listing them publicly. Approval doesn’t mean that we have checked or endorse a church. We may merge duplicate churches or refuse or remove a listing.</p>
+      <p>A church’s managers decide who can join it, and can remove other members.</p>
+      <h3 id="before-you-add-photos">Before you add photos</h3>
+      <p>You promise that:</p>
+      <ul>
+      <li>your church allows you to share the photos</li>
+      <li>you own the photos, or the owner has allowed you to use them on Chakam</li>
+      <li>the people in them were told that they would be matched by face, and agreed where the law requires it</li>
+      <li>a parent or guardian agreed for every child in them</li>
+      <li>you follow the data protection law that applies to you and your church</li>
+      </ul>
+      <p>This also covers photos that automatic updates add from your Google Drive folder. Check what is in the folder before you turn updates on.</p>
+      <h3 id="while-photos-are-on-chakam">While photos are on Chakam</h3>
+      <ul>
+      <li>Answer removal requests promptly and fairly. Don’t put a photo back if the person in it, or a child’s parent or guardian, still objects.</li>
+      <li>Choose carefully between a public event and one that needs a link.</li>
+      <li>Delete events when people no longer need them.</li>
+      <li>Use the face groups only to check that matching works. Don’t use them to monitor attendance or build records about people.</li>
+      <li>Keep any data you download secure, and delete it when you no longer need it.</li>
+      <li>Keep your own copies of your photos. Chakam is not a backup service.</li>
+      </ul>
+      <h3 id="limits">Limits</h3>
+      <p>We limit how much each account can add, to keep Chakam running for everyone. {% if plans.enabled() %}The current limits are on the Your plan page.{% else %}An event can currently hold up to 1,000 uploaded photos of up to 10 MB each, and an account can add up to 30 events in 30 days.{% endif %} These limits may change.</p>
+      {% if plans.enabled() %}
+      {% set limits = plans.settings() %}
+      <h3 id="paid-plans">Paid plans</h3>
+      <p>Each church can add {{ limits.free_events }} events and services for free, in total. Deleted ones still count. You must not add a church twice or use several accounts to get more. We may merge or remove churches added that way.</p>
+      <p>A paid plan covers one church for the time you choose. The price is shown before you pay, and you pay by mobile money to the number on the Your plan page. The plan starts once we confirm that we received the payment. Plans don’t renew by themselves, and a price change never affects time you have already paid for.</p>
+      <p>When a plan ends, your photos stay online but the paid features stop until you renew. If you were charged twice, or paid and didn’t get your plan, email us and we’ll put it right.</p>
+      {% endif %}
+      <h2 id="who-owns-the-photos">Who owns the photos</h2>
+      <p>The photographer, church or other copyright owner keeps their rights. By adding photos, you allow us to store, copy, resize, scan for faces, display and share them with matching guests, only to run Chakam. This permission is free of charge and ends when the photos are deleted from Chakam. Copies people have already downloaded are not affected.</p>
+      <p>We won’t sell your photos, use them in advertising or use them to train face recognition software.</p>
+      <p>The Chakam name, logo, design and software belong to us or to the people who license them to us.</p>
+      <h2 id="reporting-a-photo-or-copyright-problem">Reporting a photo or copyright problem</h2>
+      <p>Email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a> with:</p>
+      <ul>
+      <li>your name and contact details</li>
+      <li>a link to the photo or event, or a description that lets us find it</li>
+      <li>what is wrong and what you want us to do</li>
+      <li>for copyright claims, your address, your signature and the right you say was infringed</li>
+      </ul>
+      <p>We’ll review it and act quickly to remove or block anything that shouldn’t be on Chakam. Please don’t send false reports.</p>
+      <h2 id="removing-content-and-closing-accounts">Removing content and closing accounts</h2>
+      <p>We may remove photos, events or churches, or close an account, if we reasonably believe that someone has broken these terms, broken the law or put someone at risk. Where we can, we’ll tell you why and give you a chance to respond. We may act first when someone could be harmed.</p>
+      <p>You can stop using Chakam at any time. Organisers can delete their own events and folders, and can email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a> to have their account closed.</p>
+      <p>We may change or stop Chakam. If we plan to shut it down, we’ll try to give organisers enough notice to save what they need.</p>
+      <h2 id="what-we-cant-promise">What we can’t promise</h2>
+      <p>We work to keep Chakam useful and safe, but it is provided as it is. It may miss photos, show the wrong person, contain mistakes or be unavailable. Don’t use a match as proof of someone’s identity or of where they were.</p>
+      <p>Organisers are responsible for the photos they add. We don’t check every photo before guests can see it. Chakam also relies on companies such as Google and Railway, and we don’t control their services.</p>
+      <h2 id="responsibility-for-loss">Responsibility for loss</h2>
+      <p>As far as the law allows, we are not responsible for:</p>
+      <ul>
+      <li>loss we couldn’t reasonably have expected</li>
+      <li>loss caused by an organiser’s or guest’s actions</li>
+      <li>lost photos that you didn’t keep a copy of</li>
+      <li>problems caused by events or services outside our control</li>
+      </ul>
+      <p>If you are an organiser and someone makes a claim against us because you added photos without the permissions these terms require, you agree to cover our reasonable costs from that claim. This doesn’t apply to the extent that we caused the problem.</p>
+      <p><strong>Nothing in these terms removes rights or responsibilities that the law doesn’t allow us to exclude.</strong> That includes your rights under data protection and consumer law.</p>
+      <h2 id="changes-to-these-terms">Changes to these terms</h2>
+      <p>We may update these terms. We’ll change the date at the top and, for important changes, tell organisers by email or put a notice on Chakam before they take effect. If you keep using Chakam after that, the new terms apply.</p>
+      <h2 id="law-and-disputes">Law and disputes</h2>
+      <p>Please contact us first so that we can try to put things right. These terms follow the laws of Ghana, and the courts of Ghana will handle any dispute. If you live elsewhere, you keep any protection that your local law says you can’t lose.</p>
+      <p>If part of these terms can’t be enforced, the rest still applies.</p>
+      <h2 id="contact">Contact</h2>
+      <p>Mawuenam Kofi Anyawoe, \
+      Cassava Street, Adenta, Ghana\
+      <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a>, <a href="tel:+233543073084">+233 54 307 3084</a></p>
+    </article>
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

@@ -1,0 +1,8 @@
+{# A church's own colour. Goes last in <head>, so it wins over style.css. #}
+{% if brand and brand.colour %}
+  <style>
+    :root { --primary: {{ brand.light }}; --primary-foreground: {{ brand.on_light }}; --accent-2: {{ brand.light }}; --shadow-glow: 0 12px 28px -12px {{ brand.light }}99; }
+    html.dark { --primary: {{ brand.dark }}; --primary-foreground: {{ brand.on_dark }}; --accent-2: {{ brand.dark }}; --shadow-glow: 0 12px 28px -12px {{ brand.dark }}99; }
+    body { border-top: 5px solid {{ brand.colour }}; }
+  </style>
+{% endif %}

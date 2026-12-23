@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+{% include "_brand_head.html" %}
 </head>
 <body>
   <div class="bg-slideshow" aria-hidden="true"></div>
@@ -20,6 +21,7 @@
 
   <main class="page page-wide">
     <div class="page-head">
+      {% include "_brand_logo.html" %}
       <span class="eyebrow">{{ program.name }}</span>
       {% if photo_tokens %}
         <h1>We found {{ photo_tokens | length }} photo{% if photo_tokens | length != 1 %}s{% endif %} of you</h1>
@@ -33,14 +35,15 @@
       <div class="results-bar">
         <span>{{ photo_tokens | length }} photo{% if photo_tokens | length != 1 %}s{% endif %}</span>
         {% if photo_tokens %}
-          <button type="button" class="btn" onclick="downloadAll()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download all</button>
+          <button type="button" class="btn" onclick="downloadAll(this)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span class="btn-label" data-save-label="Save all to Photos">Download all</span></button>
         {% endif %}
       </div>
       <div class="notice notice-error" id="expiredNotice" hidden>These photo links have expired. <a href="/events/{{ program.id }}/find">Take a new selfie</a> to get them again.</div>
+      {% if photo_tokens %}<button type="button" class="link-button zip-button" onclick="downloadZip()">Download as one ZIP file</button>{% endif %}
       <div class="photo-grid" id="photoGrid">
         {% for token in photo_tokens %}
           <button type="button" class="photo-item" data-src="/find/photo/{{ token }}" aria-label="Open photo {{ loop.index }}">
-            <img src="/find/photo/{{ token }}" alt="Your photo {{ loop.index }}" loading="{% if loop.index <= 6 %}eager{% else %}lazy{% endif %}">
+            <img alt="Your photo {{ loop.index }}">
           </button>
         {% endfor %}
       </div>
@@ -70,16 +73,16 @@
       <img id="lightboxImg" src="" alt="Your photo">
       <button type="button" class="photo-lightbox-nav next" onclick="stepLightbox(1)" aria-label="Next photo"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
       <div class="photo-lightbox-actions">
-        <a id="lightboxDownload" class="btn btn-small" href="#" download><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> Download</a>
+        <a id="lightboxDownload" class="btn btn-small" href="#" download><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span class="btn-label" data-save-label="Save to Photos">Download</span></a>
         <button type="button" id="lightboxRemove" class="btn btn-small btn-secondary">Remove this photo</button>
       </div>
     </div>
   </div>
 
-  <footer class="site-footer">
-    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
-  </footer>
+  {% include "_site_footer.html" %}
   <script src="/static/remove-photo.js"></script>
+  <script src="/static/photo-loader.js"></script>
+  <script src="/static/save-photos.js"></script>
   <script src="/static/background-slideshow.js"></script>
   <script>initBackgroundSlideshow('inside');</script>
 
@@ -91,6 +94,7 @@
 
     document.querySelectorAll('.photo-item').forEach(function (btn, i) {
       photoSrcs.push(btn.getAttribute('data-src'));
+      photoLoader.add(btn.querySelector('img'), btn.getAttribute('data-src'), btn);
       btn.addEventListener('click', function () { openLightbox(i); });
     });
 
@@ -105,7 +109,7 @@
     }
     function showPhoto(i) {
       currentIndex = i;
-      document.getElementById('lightboxImg').src = photoSrcs[i] + '?size=large';
+      photoLoader.show(document.getElementById('lightboxImg'), photoSrcs[i] + '?size=large');
       // Full-res download link for the currently shown photo.
       var tok = photoSrcs[i].replace(/^\/find\/photo\//, '');
       var fname = folderPrefix + '_' + (i + 1) + '.jpg';
@@ -135,14 +139,23 @@
 
     document.getElementById('lightboxDownload').addEventListener('click', function (e) {
       if (linksExpired()) e.preventDefault();
+      else photoSaver.saveOne(e, this);
     });
     document.getElementById('lightboxRemove').addEventListener('click', function () {
       if (linksExpired()) return;
       // The page is loaded again so the counts and "Download all" match.
       askToRemovePhoto(photoSrcs[currentIndex], this, function () { window.location.reload(); });
     });
+    // Separate photos. On an iPhone they go to the Photos app.
+    function downloadAll(button) {
+      if (linksExpired()) return;
+      if (photoSaver.saveAll(photoSrcs.map(function (src, i) {
+        return { href: src + '?download=1', name: folderPrefix + '_' + (i + 1) + '.jpg' };
+      }), button)) return;
+      downloadZip();
+    }
     // One ZIP, sent as a form because the token list is too long for a link.
-    function downloadAll() {
+    function downloadZip() {
       if (linksExpired()) return;
       var toks = photoSrcs.map(function (src) { return src.replace(/^\/find\/photo\//, ''); });
       var form = document.createElement('form');

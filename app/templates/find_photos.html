@@ -11,6 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+{% include "_brand_head.html" %}
 </head>
 <body>
   <div class="bg-slideshow" aria-hidden="true"></div>
@@ -24,6 +25,7 @@
       Choose another event
     </a>
     <section class="page-head is-centered">
+      {% include "_brand_logo.html" %}
       {% if program_name %}
       <span class="eyebrow">{{ program_name }}</span>
       {% else %}
@@ -95,7 +97,8 @@
         </button>
         <p class="privacy-note">
           <span class="secure-dot"></span>
-          Private, secure, and deleted after matching
+          Private, secure, and deleted after matching.
+          <a href="/privacy#how-face-matching-works">How it works</a>
         </p>
       </div>
     </div>
@@ -120,12 +123,15 @@
       <img id="lightboxImg" src="" alt="Your photo">
       <div class="photo-lightbox-actions">
         <a id="lightboxLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small">Open in Drive</a>
-        <a id="lightboxDownload" href="#" class="btn btn-small" download>Download</a>
+        <a id="lightboxDownload" href="#" class="btn btn-small" download data-save-label="Save to Photos">Download</a>
         <button type="button" id="lightboxRemove" class="btn btn-small btn-secondary">Remove this photo</button>
       </div>
     </div>
   </div>
 
+  <script src="/static/remove-photo.js"></script>
+  <script src="/static/photo-loader.js"></script>
+  <script src="/static/save-photos.js"></script>
   <script>
     // ── Slideshow ──
     (function () {
@@ -317,10 +323,9 @@
         a.setAttribute('data-drive', photo.drive_view_url);
         a.onclick = (function(t,d,idx){ return function(e){ e.preventDefault(); openLightbox(t,d,idx); }; })(photo.thumb_url, photo.drive_view_url, photoIdx);
         var img = document.createElement('img');
-        img.src = photo.thumb_url;
         img.alt = photo.folder_label || 'Matched photo';
-        img.loading = 'eager';
         a.appendChild(img);
+        photoLoader.add(img, photo.thumb_url, a);
         if (photo.folder_label) {
           var cap = document.createElement('span');
           cap.className = 'gallery-caption';
@@ -336,9 +341,15 @@
         var dlBtn = document.createElement('button');
         dlBtn.className = 'primary-button';
         dlBtn.style.cssText = 'margin-top:14px;width:100%;';
-        dlBtn.innerHTML = '<svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg> Download all';
-        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix); };
+        dlBtn.innerHTML = '<svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg> ' + (photoSaver.toPhotos ? 'Save all to Photos' : 'Download all');
+        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix, dlBtn); };
         noticeResult.appendChild(dlBtn);
+        var zipBtn = document.createElement('button');
+        zipBtn.type = 'button';
+        zipBtn.className = 'link-button zip-button';
+        zipBtn.textContent = 'Download as one ZIP file';
+        zipBtn.onclick = function() { downloadZip(photoTokens, folderPrefix); };
+        noticeResult.appendChild(zipBtn);
       }
 
       // Individual download link for each photo in the lightbox
@@ -352,7 +363,7 @@
             var fname = folderPrefix + '_' + (idx + 1) + '.jpg';
             dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
             dlLink.download = fname;
-            dlLink.onclick = function(e) { e.stopPropagation(); if (linksExpired()) e.preventDefault(); };
+            dlLink.onclick = function(e) { e.stopPropagation(); if (linksExpired()) e.preventDefault(); else photoSaver.saveOne(e, this); };
             dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
             dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
             items[idx].appendChild(dlLink);
@@ -372,8 +383,17 @@
       return true;
     }
 
+    // Separate photos. On an iPhone they go to the Photos app.
+    function downloadAll(photoTokens, folderPrefix, button) {
+      if (linksExpired()) return;
+      if (photoSaver.saveAll(photoTokens.map(function (tok, i) {
+        return { href: '/find/photo/' + tok + '?download=1', name: folderPrefix + '_' + (i + 1) + '.jpg' };
+      }), button)) return;
+      downloadZip(photoTokens, folderPrefix);
+    }
+
     // One ZIP, sent as a form because the token list is too long for a link.
-    function downloadAll(photoTokens, folderPrefix) {
+    function downloadZip(photoTokens, folderPrefix) {
       if (linksExpired()) return;
       var form = document.createElement('form');
       form.method = 'post';
@@ -399,6 +419,7 @@
 
     // folderPrefix is set by renderMatches and reused by openLightbox.
     var _folderPrefix = 'photo';
+    var _openThumb = '';
 
     function openLightbox(thumbUrl, driveUrl, idx) {
       if (linksExpired()) return;
@@ -406,7 +427,8 @@
       var img = document.getElementById('lightboxImg');
       var link = document.getElementById('lightboxLink');
       var dlLink = document.getElementById('lightboxDownload');
-      img.src = thumbUrl + '?size=large';
+      _openThumb = thumbUrl;
+      photoLoader.show(img, thumbUrl + '?size=large');
       link.href = driveUrl || '#';
       var tok = thumbUrl.replace(/^\/find\/photo\//, '');
       if (dlLink && tok) {
@@ -419,7 +441,7 @@
     }
     document.getElementById('lightboxRemove').addEventListener('click', function () {
       if (linksExpired()) return;
-      var thumb = document.getElementById('lightboxImg').getAttribute('src').replace('?size=large', '');
+      var thumb = _openThumb;
       askToRemovePhoto(thumb, this, function () {
         var tile = document.querySelector('.gallery-item[data-thumb="' + thumb + '"]');
         if (tile) tile.remove();
@@ -431,14 +453,11 @@
       document.body.style.overflow = '';
     }
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeLightbox(); });
-    document.getElementById('lightboxDownload').addEventListener('click', function(e){ if (linksExpired()) e.preventDefault(); });
+    document.getElementById('lightboxDownload').addEventListener('click', function(e){ if (linksExpired()) e.preventDefault(); else photoSaver.saveOne(e, this); });
     window.addEventListener('pagehide', stopStream);
   </script>
 
-  <footer class="site-footer">
-    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
-  </footer>
-  <script src="/static/remove-photo.js"></script>
+  {% include "_site_footer.html" %}
   <script src="/static/theme.js"></script>
   <script src="/static/nav.js"></script>
 </body>

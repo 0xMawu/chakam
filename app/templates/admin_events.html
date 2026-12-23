@@ -25,6 +25,7 @@
       <a href="/admin/events/programs/new" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg> New event</a>
     </div>
 
+    {% include "_plan_reminder.html" %}
     {% include "_messages.html" %}
 
     {% if show_new_form %}
@@ -91,9 +92,7 @@
     </div>
   </main>
 
-  <footer class="site-footer">
-    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
-  </footer>
+  {% include "_site_footer.html" %}
   <script src="/static/theme.js"></script>
   <script src="/static/nav.js"></script>
 </body>

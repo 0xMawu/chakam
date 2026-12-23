@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Event reports" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "reports" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-wide">
+    <div class="page-head">
+      <span class="eyebrow">Event reports</span>
+      <h1>How your photos are doing</h1>
+      <p class="lede">How many people looked for their photos and saved them. Chakam only keeps totals, never who searched.</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    {% for c in churches %}
+    <div class="panel">
+      <h2>{{ c.name }}</h2>
+      {% if not c.open %}
+      <p class="hint">Event reports are part of the paid plan. Chakam is already counting, so your past events will be here when you upgrade.</p>
+      <a href="/admin/plan" class="btn btn-small">See the plans</a>
+      {% elif not c.events %}
+      <p class="empty-state">No events yet.</p>
+      {% else %}
+      <div class="stat-row">
+        {% for value, label in [(c.totals.people_searched, "People searched"), (c.totals.people_found, "Found themselves"), (c.totals.people_saved, "People saved photos"), (c.totals.photos_saved, "Photos saved")] %}
+        <div class="stat"><span class="stat-value">{{ "{:,}".format(value) }}</span><span class="stat-label">{{ label }}</span></div>
+        {% endfor %}
+      </div>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Event</th><th>Searched</th><th>Found themselves</th><th>Saved photos</th><th>Photos saved</th></tr></thead>
+        <tbody>
+          {% for e in c.events %}
+          <tr>
+            <td class="week-label">{{ e.name }}<span class="hint" style="display:block;margin:0">{{ e.day | nice_date }}</span></td>
+            <td>{{ e.people_searched }}</td><td>{{ e.people_found }}</td><td>{{ e.people_saved }}</td><td>{{ e.photos_saved }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      <p class="hint" style="margin:14px 0 0">These are estimates. Someone who uses two phones, or clears their browser, counts twice. Counting began when this page was added.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

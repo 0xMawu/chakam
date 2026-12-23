@@ -16,6 +16,9 @@
     </div>
 
     {% include "_messages.html" %}
+    {% if needs_plan %}
+    <div class="notice notice-privacy">Automatic updates are part of the paid plan. On the free plan, you can still add each folder yourself under <a href="/admin/church">Church photos</a>. <a href="/admin/plan">See the plans</a></div>
+    {% endif %}
 
     {% if watch %}
     <div class="panel">
@@ -36,6 +39,24 @@
     </div>
     {% endif %}
 
+    {% if watch and deleted %}
+    <details class="panel">
+      <summary>Services you deleted ({{ deleted | length }})</summary>
+      <p class="hint">Chakam doesn't add these again, even if they're still in your Drive folder.</p>
+      <ul class="people">
+        {% for service in deleted %}
+        <li>
+          <span class="person">{{ service.name }}<span class="hint">Deleted {{ service.deleted_at | nice_date }}</span></span>
+          <form method="post" action="/admin/updates/allow">
+            <input type="hidden" name="drive_folder_id" value="{{ service.drive_folder_id }}">
+            <button type="submit" class="btn btn-small btn-secondary">Allow again</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+
     <div class="panel">
       <h2>How to set it up</h2>
       <ol class="steps">
@@ -48,6 +69,7 @@
       </ol>
     </div>
 
+    {% if not needs_plan %}
     <{{ "details" if watch else "div" }} class="panel"{{ " open" if watch and values }}>
       {% if watch %}<summary>Use a different folder</summary>{% endif %}
       <form method="post" action="/admin/updates">
@@ -62,6 +84,7 @@
         <div class="form-actions"><button type="submit" class="btn">Turn on automatic updates</button></div>
       </form>
     </{{ "details" if watch else "div" }}>
+    {% endif %}
   </main>
 
   {% include "_foot.html" %}

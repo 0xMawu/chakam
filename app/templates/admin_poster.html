@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = name ~ " poster" %}
+  {% include "_head.html" %}
+  <style>
+    :root { --poster: {{ brand.light if brand and brand.colour else "#b34a29" }}; }
+    body { background: #e9e4dc; color: #221811; }
+    .poster-tools { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; padding: 20px; }
+    .poster-tools .btn-secondary { color: #221811; border-color: rgba(34, 24, 17, 0.3); }
+    .poster {
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 5mm;
+      width: 210mm; max-width: 100%; min-height: 290mm; margin: 0 auto 30px; padding: 16mm;
+      background: #fff; border-top: 7mm solid {{ brand.colour if brand and brand.colour else "#d45c36" }}; text-align: center;
+    }
+    .poster-logo { max-width: 90mm; max-height: 32mm; object-fit: contain; }
+    .poster-church { margin: 0; font-size: 17pt; font-weight: 600; overflow-wrap: anywhere; }
+    .poster h1 { font-size: 46pt; line-height: 1.05; color: var(--poster); }
+    .poster-event { margin: 3mm 0 0; font-size: 19pt; font-weight: 600; overflow-wrap: anywhere; }
+    .poster-event span { display: block; font-size: 14pt; font-weight: 400; }
+    .poster-qr { width: 92mm; max-width: 100%; height: auto; }
+    .poster ol { margin: 0; padding: 0; list-style-position: inside; font-size: 15pt; line-height: 1.6; }
+    .poster small { font-size: 10.5pt; color: #665b53; overflow-wrap: anywhere; }
+    @page { size: A4; margin: 0; }
+    @media print {
+      body { background: #fff; display: block; }
+      .poster-tools { display: none; }
+      .poster { margin: 0; height: 296mm; min-height: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="poster-tools">
+    <a class="btn btn-secondary" href="{{ back }}">Back</a>
+    <button type="button" class="btn" onclick="window.print()">Print or save as PDF</button>
+  </div>
+  <main class="poster">
+    <div>
+      {% if brand and brand.logo %}<img class="poster-logo" src="{{ brand.logo }}" alt="">{% endif %}
+      {% if church %}<p class="poster-church">{{ church.name }}</p>{% endif %}
+    </div>
+    <div>
+      <h1>Find your photos</h1>
+      <p class="poster-event">{{ name }}{% if day %}<span>{{ day }}</span>{% endif %}</p>
+    </div>
+    <img class="poster-qr" src="{{ share.qr }}" alt="QR code for {{ share.url }}">
+    <ol>
+      <li>Scan the code with your phone's camera</li>
+      <li>Take a selfie, which is never saved</li>
+      <li>Download every photo you're in</li>
+    </ol>
+    <small>Photos from this event are matched by face. To have one of you removed, open it and choose Remove this photo.<br>{{ share.url }}</small>
+  </main>
+</body>
+</html>

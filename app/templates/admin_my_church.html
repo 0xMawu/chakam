@@ -48,16 +48,37 @@
           {% endfor %}
         </ul>
         <details>
-          <summary>Change name, town or region</summary>
+          <summary>Change name, town, region or phone</summary>
           <form method="post" action="/admin/my-church/{{ c.id }}/edit">
             <div class="field"><label for="name-{{ c.id }}">Church name</label><input type="text" id="name-{{ c.id }}" name="name" value="{{ c.name }}" maxlength="120" required></div>
             <div class="field"><label for="town-{{ c.id }}">Town or area</label><input type="text" id="town-{{ c.id }}" name="town" value="{{ c.town }}" maxlength="120" required></div>
+            <div class="field"><label for="phone-{{ c.id }}">Church phone number</label><input type="tel" id="phone-{{ c.id }}" name="phone" value="{{ c.phone }}" maxlength="24" placeholder="e.g. 024 123 4567" required></div>
             <div class="field"><label for="country-{{ c.id }}">Country</label>
               <select id="country-{{ c.id }}" name="country" data-country data-loaded="{{ c.country }}">{% for code, label in countries %}<option value="{{ code }}"{{ " selected" if code == c.country }}>{{ label }}</option>{% endfor %}</select></div>
             <div class="field" data-region-field><label for="region-{{ c.id }}">Region</label>
               <select id="region-{{ c.id }}" name="region" data-region data-first="Choose a region" data-value="{{ c.region }}"><option value="{{ c.region }}">{{ c.region or "Choose a region" }}</option></select></div>
             <button type="submit" class="btn btn-secondary">Save</button>
           </form>
+        </details>
+        <details class="brand-form">
+          <summary>Your logo and colour</summary>
+          {% if plans.has_features(c.id) %}
+          <form method="post" action="/admin/my-church/{{ c.id }}/brand" enctype="multipart/form-data">
+            <p class="hint">Guests see these on your church's page, your events and your posters. If your colour is hard to read on the page, Chakam uses a darker or lighter shade of it for text and buttons.</p>
+            {% if c.logo_key %}
+            <img class="brand-logo" src="/church/{{ c.id }}/logo?v={{ c.logo_key[-12:-4] }}" alt="Your logo now">
+            <label class="choice"><input type="checkbox" name="remove_logo" value="1"><span>Remove this logo</span></label>
+            {% endif %}
+            <div class="field"><label for="logo-{{ c.id }}">{{ "Change logo" if c.logo_key else "Logo" }}</label>
+              <input type="file" id="logo-{{ c.id }}" name="logo" accept="image/png,image/jpeg,image/webp"></div>
+            <label class="choice"><input type="checkbox" name="use_colour" value="1"{{ " checked" if c.brand_colour }}><span>Use our own colour</span></label>
+            <div class="field"><label for="colour-{{ c.id }}">Colour</label>
+              <input type="color" id="colour-{{ c.id }}" name="colour" value="{{ c.brand_colour or '#d45c36' }}" oninput="this.form.use_colour.checked = true"></div>
+            <button type="submit" class="btn btn-secondary">Save logo and colour</button>
+          </form>
+          {% else %}
+          <p class="hint">Your own logo and colour are part of the paid plan. <a href="/admin/plan">See the plans</a></p>
+          {% endif %}
         </details>
         {% endif %}
       {% endif %}
@@ -80,6 +101,11 @@
         <div class="field">
           <label for="town">Town or area</label>
           <input type="text" id="town" name="town" value="{{ values.town | default('') }}" maxlength="120" placeholder="e.g. Spintex" required>
+        </div>
+        <div class="field">
+          <label for="phone">Church phone number</label>
+          <input type="tel" id="phone" name="phone" value="{{ values.phone | default('') }}" maxlength="24" placeholder="e.g. 024 123 4567" required>
+          <p class="field-hint">Only Chakam sees this. It helps us check new churches before listing them.</p>
         </div>
         <button type="submit" class="btn">Add my church</button>
         <p class="field-hint">You'll be its manager: you decide who else can add photos.</p>

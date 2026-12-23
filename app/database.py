@@ -9,6 +9,7 @@ import logging
 import secrets
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app import db_backend
@@ -152,6 +153,81 @@ CREATE TABLE IF NOT EXISTS removal_requests (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_removal_requests_photo ON removal_requests(photo_id);
+
+-- Drive folders an organiser deleted from Chakam, so automatic updates don't
+-- add them again. Pasting the folder's link, or "Allow again", clears this.
+CREATE TABLE IF NOT EXISTS deleted_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admin_account_id INTEGER NOT NULL REFERENCES admin_accounts(id),
+    drive_folder_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    deleted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (admin_account_id, drive_folder_id)
+);
+
+-- Drive photos that were hidden at a guest's request when their folder was
+-- deleted. They're never added again, even if the folder is.
+CREATE TABLE IF NOT EXISTS removed_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    drive_file_id TEXT NOT NULL UNIQUE,
+    admin_account_id INTEGER REFERENCES admin_accounts(id),
+    removed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- One row for every event or service ever added, kept after it's deleted, so
+-- deleting can't win back a free place. See plans.py.
+CREATE TABLE IF NOT EXISTS event_uses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,  -- program | folder
+    event_id INTEGER NOT NULL,
+    church_id INTEGER REFERENCES churches(id),
+    admin_account_id INTEGER REFERENCES admin_accounts(id),
+    free INTEGER NOT NULL DEFAULT 1,  -- 0 when added on a paid plan
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (kind, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_event_uses_church ON event_uses(church_id);
+CREATE INDEX IF NOT EXISTS idx_event_uses_admin ON event_uses(admin_account_id);
+
+-- Totals for event reports. Nothing here says who searched. See reports.py.
+CREATE TABLE IF NOT EXISTS event_stats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    event_id INTEGER NOT NULL,
+    searches INTEGER NOT NULL DEFAULT 0,
+    people_searched INTEGER NOT NULL DEFAULT 0,
+    people_found INTEGER NOT NULL DEFAULT 0,
+    photos_saved INTEGER NOT NULL DEFAULT 0,
+    people_saved INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (kind, event_id)
+);
+
+-- Mobile money sent to the site owner. reference is the network's transaction
+-- ID, so each one counts once. The church's name is kept for the records, in
+-- case the church is deleted later.
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reference TEXT NOT NULL UNIQUE,
+    church_id INTEGER REFERENCES churches(id),
+    church_name TEXT NOT NULL,
+    admin_account_id INTEGER REFERENCES admin_accounts(id),
+    period TEXT NOT NULL,  -- month | year
+    amount INTEGER NOT NULL,  -- in pesewas
+    sent_from TEXT NOT NULL DEFAULT '',  -- the number that paid
+    status TEXT NOT NULL DEFAULT 'waiting',  -- waiting | paid | rejected | withdrawn
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_payments_church ON payments(church_id);
+
+-- Every Drive folder a church has added, watched, or tried to add. Two
+-- churches with the same one are probably the same church.
+CREATE TABLE IF NOT EXISTS church_drive_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    church_id INTEGER NOT NULL REFERENCES churches(id),
+    drive_folder_id TEXT NOT NULL,
+    UNIQUE (church_id, drive_folder_id)
+);
 """
 
 
@@ -198,12 +274,21 @@ _LATER_COLUMNS = {
         "event_date": "TEXT",
         "visibility": "TEXT NOT NULL DEFAULT 'public'",
         "share_code": "TEXT",
+        "left_out": "INTEGER NOT NULL DEFAULT 0",  # photos over the plan's limit
     },
+    "churches": {
+        "phone": "TEXT NOT NULL DEFAULT ''",
+        "paid_until": "TEXT",  # the last day of a paid plan
+        "logo_key": "TEXT",
+        "brand_colour": "TEXT",
+    },
+    "payments": {"sent_from": "TEXT NOT NULL DEFAULT ''"},
     "photos": {
         "program_id": "INTEGER REFERENCES programs(id)",
         "storage_key": "TEXT",
         "hidden": "INTEGER NOT NULL DEFAULT 0",
         "faces_status": "TEXT NOT NULL DEFAULT 'done'",  # pending | done | failed
+        "size_bytes": "INTEGER NOT NULL DEFAULT 0",  # uploads only
     },
     "clusters": {"admin_account_id": "INTEGER REFERENCES admin_accounts(id)"},
     "audit_log": {"admin_account_id": "INTEGER REFERENCES admin_accounts(id)"},
@@ -235,6 +320,18 @@ def _add_later_columns(conn) -> None:
     for table in ("programs", "folders"):
         for row in conn.execute(f"SELECT id FROM {table} WHERE share_code IS NULL").fetchall():
             conn.execute(f"UPDATE {table} SET share_code = ? WHERE id = ?", (new_share_code(), row[0]))
+    # Events and services from before plans existed.
+    for kind, table, added in (("program", "programs", "created_at"), ("folder", "folders", "date_added")):
+        conn.execute(
+            f"INSERT INTO event_uses (kind, event_id, church_id, admin_account_id, created_at) "
+            f"SELECT '{kind}', id, church_id, admin_account_id, {added} FROM {table} WHERE NOT EXISTS "
+            f"(SELECT 1 FROM event_uses u WHERE u.kind = '{kind}' AND u.event_id = {table}.id)"
+        )
+    conn.execute(
+        "INSERT INTO church_drive_folders (church_id, drive_folder_id) "
+        "SELECT church_id, drive_folder_id FROM folders WHERE church_id IS NOT NULL "
+        "ON CONFLICT (church_id, drive_folder_id) DO NOTHING"
+    )
 
 
 def new_share_code() -> str:
@@ -443,7 +540,8 @@ def get_connection():
 _ALL_TABLES = (
     "admin_accounts", "churches", "church_members", "programs", "folders",
     "clusters", "photos", "faces", "audit_log", "watcher_state",
-    "drive_watches", "removal_requests",
+    "drive_watches", "removal_requests", "deleted_folders", "removed_photos",
+    "event_uses", "event_stats", "payments", "church_drive_folders",
 )
 
 
@@ -539,8 +637,35 @@ def add_folder(
             (drive_folder_id, drive_folder_url, label, admin_account_id,
              church_id, event_name, event_date, visibility, new_share_code()),
         )
+        _record_use(conn, "folder", cur.lastrowid, church_id, admin_account_id)
+        if church_id is not None:
+            _record_drive_folder(conn, church_id, drive_folder_id)
         conn.commit()
         return cur.lastrowid
+
+
+def _record_use(conn, kind: str, event_id: int, church_id: int | None, admin_account_id: int | None) -> None:
+    """Note that a church added an event or service, and whether for free."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    paid = conn.execute("SELECT 1 FROM churches WHERE id = ? AND paid_until >= ?", (church_id, today)).fetchone()
+    conn.execute(
+        "INSERT INTO event_uses (kind, event_id, church_id, admin_account_id, free) VALUES (?, ?, ?, ?, ?)",
+        (kind, event_id, church_id, admin_account_id, 0 if paid else 1),
+    )
+
+
+def _record_drive_folder(conn, church_id: int, drive_folder_id: str) -> None:
+    conn.execute(
+        "INSERT INTO church_drive_folders (church_id, drive_folder_id) VALUES (?, ?) "
+        "ON CONFLICT (church_id, drive_folder_id) DO NOTHING",
+        (church_id, drive_folder_id),
+    )
+
+
+def record_drive_folder(church_id: int, drive_folder_id: str) -> None:
+    with get_connection() as conn:
+        _record_drive_folder(conn, church_id, drive_folder_id)
+        conn.commit()
 
 
 def folder_exists(drive_folder_id: str) -> bool:
@@ -556,6 +681,33 @@ def get_folder_by_drive_id(drive_folder_id: str) -> sqlite3.Row | None:
         return conn.execute(
             "SELECT * FROM folders WHERE drive_folder_id = ?", (drive_folder_id,)
         ).fetchone()
+
+
+def deleted_folders(admin_account_id: int) -> list[dict]:
+    """Services this organiser deleted, which automatic updates leave out."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM deleted_folders WHERE admin_account_id = ? ORDER BY id DESC", (admin_account_id,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def is_deleted_folder(admin_account_id: int, drive_folder_id: str) -> bool:
+    with get_connection() as conn:
+        return conn.execute(
+            "SELECT 1 FROM deleted_folders WHERE admin_account_id = ? AND drive_folder_id = ?",
+            (admin_account_id, drive_folder_id),
+        ).fetchone() is not None
+
+
+def allow_folder_again(admin_account_id: int, drive_folder_id: str) -> bool:
+    with get_connection() as conn:
+        cleared = conn.execute(
+            "DELETE FROM deleted_folders WHERE admin_account_id = ? AND drive_folder_id = ?",
+            (admin_account_id, drive_folder_id),
+        ).rowcount
+        conn.commit()
+        return cleared > 0
 
 
 def folder_exists_for_admin(drive_folder_id: str, admin_account_id: int) -> bool:
@@ -619,6 +771,13 @@ def update_folder_failed_count(folder_id: int, failed_count: int) -> None:
         conn.execute(
             "UPDATE folders SET failed_count = ? WHERE id = ?", (failed_count, folder_id)
         )
+        conn.commit()
+
+
+def set_folder_left_out(folder_id: int, left_out: int) -> None:
+    """How many of a folder's photos were over the plan's limit."""
+    with get_connection() as conn:
+        conn.execute("UPDATE folders SET left_out = ? WHERE id = ?", (left_out, folder_id))
         conn.commit()
 
 
@@ -697,6 +856,8 @@ def export_admin_backup(admin_id: int, path: Path) -> None:
         "audit_log": ("admin_account_id = ?", 1),
         "drive_watches": ("admin_account_id = ?", 1),
         "removal_requests": (f"photo_id IN (SELECT id FROM photos WHERE {own_photos})", 2),
+        "deleted_folders": ("admin_account_id = ?", 1),
+        "removed_photos": ("admin_account_id = ?", 1),
     }
     dest = sqlite3.connect(path)
     dest.row_factory = sqlite3.Row
@@ -736,21 +897,40 @@ def _delete_faces(conn, photos_sql: str, params: tuple) -> None:
         )
 
 
-def delete_folder(folder_id: int) -> None:
+def delete_folder(folder_id: int, keep_out: bool = True) -> None:
     """Delete a folder and everything under it: its photos, the faces
     detected in those photos, and any cluster assignments those faces
     held. Clusters themselves are left alone (a cluster can also contain
     faces from other folders); an admin should re-run "Recluster all
     faces" after a delete so cluster membership/centroids reflect the
     removal. Done as a single transaction so a crash mid-delete can't
-    leave photos/faces orphaned from a folder row that no longer exists."""
+    leave photos/faces orphaned from a folder row that no longer exists.
+
+    keep_out remembers the folder, so automatic updates don't add it again.
+    Photos guests had removed are always remembered."""
     with get_connection() as conn:
+        if keep_out:
+            conn.execute(
+                "INSERT INTO deleted_folders (admin_account_id, drive_folder_id, name) "
+                "SELECT admin_account_id, drive_folder_id, "
+                "CASE WHEN event_name IN ('', label) THEN label ELSE event_name || ', ' || label END "
+                "FROM folders WHERE id = ? AND admin_account_id IS NOT NULL "
+                "ON CONFLICT (admin_account_id, drive_folder_id) DO NOTHING",
+                (folder_id,),
+            )
+        conn.execute(
+            "INSERT INTO removed_photos (drive_file_id, admin_account_id) "
+            "SELECT p.drive_file_id, f.admin_account_id FROM photos p JOIN folders f ON f.id = p.folder_id "
+            "WHERE p.folder_id = ? AND p.hidden = 1 ON CONFLICT (drive_file_id) DO NOTHING",
+            (folder_id,),
+        )
         _delete_faces(conn, "SELECT id FROM photos WHERE folder_id = ?", (folder_id,))
         conn.execute(
             "DELETE FROM removal_requests WHERE photo_id IN (SELECT id FROM photos WHERE folder_id = ?)",
             (folder_id,),
         )
         conn.execute("DELETE FROM photos WHERE folder_id = ?", (folder_id,))
+        conn.execute("DELETE FROM event_stats WHERE kind = 'folder' AND event_id = ?", (folder_id,))
         conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
         conn.commit()
 
@@ -764,14 +944,16 @@ def photo_exists(drive_file_id: str) -> bool:
 
 
 def known_drive_files(drive_file_ids: list[str]) -> set[str]:
-    """Which of these Drive files already have a photo row."""
+    """Which of these Drive files need nothing done: they already have a
+    photo row, or a guest had them removed."""
     found: set[str] = set()
     with get_connection() as conn:
         for start in range(0, len(drive_file_ids), 500):
             chunk = drive_file_ids[start:start + 500]
             marks = ",".join("?" for _ in chunk)
-            rows = conn.execute(f"SELECT drive_file_id FROM photos WHERE drive_file_id IN ({marks})", chunk)
-            found.update(r[0] for r in rows.fetchall())
+            for table in ("photos", "removed_photos"):
+                rows = conn.execute(f"SELECT drive_file_id FROM {table} WHERE drive_file_id IN ({marks})", chunk)
+                found.update(r[0] for r in rows.fetchall())
     return found
 
 
@@ -1539,6 +1721,7 @@ def insert_program(
             "VALUES (?, ?, ?, ?, ?, ?, datetime('now'))",
             (name, admin_account_id, church_id, event_date, visibility, new_share_code()),
         )
+        _record_use(conn, "program", cur.lastrowid, church_id, admin_account_id)
         conn.commit()
         return cur.lastrowid
 
@@ -1550,6 +1733,7 @@ def delete_program(program_id: int) -> None:
         _delete_faces(conn, photos, (program_id,))
         conn.execute(f"DELETE FROM removal_requests WHERE photo_id IN ({photos})", (program_id,))
         conn.execute("DELETE FROM photos WHERE program_id = ?", (program_id,))
+        conn.execute("DELETE FROM event_stats WHERE kind = 'program' AND event_id = ?", (program_id,))
         conn.execute("DELETE FROM programs WHERE id = ?", (program_id,))
         conn.commit()
 
@@ -1642,6 +1826,7 @@ def insert_program_photo(
     storage_key: str,
     file_id: str | None = None,
     faces_status: str = "done",
+    size_bytes: int = 0,
 ) -> int:
     """Insert a photo row for a program upload. drive_file_id is set to
     storage_key when no explicit file_id is supplied (the column has a
@@ -1655,10 +1840,10 @@ def insert_program_photo(
     with get_connection() as conn:
         cur = conn.execute(
             """
-            INSERT INTO photos (drive_file_id, folder_id, program_id, storage_key, faces_status)
-            VALUES (?, NULL, ?, ?, ?)
+            INSERT INTO photos (drive_file_id, folder_id, program_id, storage_key, faces_status, size_bytes)
+            VALUES (?, NULL, ?, ?, ?, ?)
             """,
-            (effective_file_id, program_id, storage_key, faces_status),
+            (effective_file_id, program_id, storage_key, faces_status, size_bytes),
         )
         conn.commit()
         return cur.lastrowid

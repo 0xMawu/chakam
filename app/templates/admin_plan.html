@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Your plan" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "plan" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form" style="max-width:48rem">
+    <div class="page-head">
+      <span class="eyebrow">Your plan</span>
+      <h1>{{ "Free to start, paid when you need more" if prices else "Everything is free for now" }}</h1>
+      <p class="lede">{{ "A plan covers your whole church, whoever adds the photos. Guests never pay." if prices else "Your church can use every feature at no cost." }}</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    {% for c in churches if prices %}
+    {% set plan = c.plan %}
+    <div class="panel">
+      <div class="title-row">
+        <h2>{{ c.name }}</h2>
+        <span class="badge {{ 'active' if plan.paid else 'pending' }}">{{ "Paid plan" if plan.paid else "Free plan" }}</span>
+      </div>
+      {% if plan.own %}<p class="hint">You run Chakam, so your own church doesn't pay.</p>
+      {% elif plan.paid %}<p class="hint">Paid until {{ plan.until | nice_date }}. It won't renew by itself. Paying early adds to the time you have left.</p>
+      {% elif plan.ended %}<p class="hint">Your paid plan ended on {{ plan.ended | nice_date }}. Your photos are still online.</p>{% endif %}
+      <div class="stat-row">
+        <div class="stat">
+          <span class="stat-value">{{ plan.events }} of {{ plan.event_limit }}</span>
+          <span class="stat-label">{{ "Events and services in the last 30 days" if plan.paid else "Free events and services used" }}</span>
+        </div>
+        <div class="stat">
+          <span class="stat-value">{{ "%.1f" | format(plan.storage) }} of {{ plan.storage_limit }} GB</span>
+          <span class="stat-label">Storage for uploaded photos</span>
+        </div>
+      </div>
+      {% if not plan.own %}
+      {% if c.payment and c.payment.status == "waiting" %}
+      <div class="notice notice-privacy">
+        <strong>Waiting for us to confirm your payment.</strong> {{ plans.money(c.payment.amount) }} for {{ plans.PERIODS[c.payment.period] }}, transaction ID {{ c.payment.reference }}. There's no need to pay again.
+        {% if c.payment.admin_account_id == admin_id %}
+        <form method="post" action="/admin/plan/payments/{{ c.payment.id }}/withdraw" class="form-actions">
+          <button type="submit" class="btn btn-small btn-secondary">Correct the details</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}
+      {% if c.payment %}
+      <div class="notice error">We couldn't find the payment with transaction ID {{ c.payment.reference }}. Check the ID and send it in again below, or contact us.</div>
+      {% endif %}
+      <h3>{{ "Add more time" if plan.paid else "Get the paid plan" }}</h3>
+      <ol class="steps">
+        <li>Send {% for period, price in prices.items() %}<strong>{{ plans.money(price) }}</strong> for {{ plans.PERIODS[period] }}{{ " or " if not loop.last }}{% endfor %} by mobile money, from any network, to<br>
+          <strong class="pay-to">{{ plans.show_number(limits.pay_number) }}</strong><br>{{ limits.pay_name }}, {{ limits.pay_network }}. Check that this name appears before you enter your PIN. Your network may add its own fee.</li>
+        <li>Fill this in with the details of the payment.</li>
+      </ol>
+      <form method="post" action="/admin/plan/pay">
+        <input type="hidden" name="church_id" value="{{ c.id }}">
+        <fieldset class="choices">
+          <legend>What you paid for</legend>
+          {% for period, price in prices.items() %}
+          <label class="choice"><input type="radio" name="period" value="{{ period }}" required{{ " checked" if prices | length == 1 }}><span>{{ plans.PERIODS[period] }}, {{ plans.money(price) }}</span></label>
+          {% endfor %}
+        </fieldset>
+        <div class="field"><label for="tx-{{ c.id }}">Transaction ID</label>
+          <input type="text" id="tx-{{ c.id }}" name="transaction_id" maxlength="60" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+          <p class="field-hint">It's in the message your network sent you after you paid.</p></div>
+        <div class="field"><label for="from-{{ c.id }}">Number you paid from</label>
+          <input type="tel" id="from-{{ c.id }}" name="sent_from" maxlength="20" autocomplete="tel" placeholder="e.g. 024 123 4567" required></div>
+        <button type="submit" class="btn">I've paid</button>
+        <p class="field-hint">We check each payment ourselves, then your plan starts. Never share your PIN with anyone.</p>
+      </form>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+
+    {% if prices %}
+    <div class="panel">
+      <h2>What you get</h2>
+      <div class="table-wrap">
+      <table class="plan-table">
+        <thead><tr><th></th><th>Free</th><th>Paid</th></tr></thead>
+        <tbody>
+          <tr><td>Events and services</td><td>{{ limits.free_events }} in total</td><td>{{ limits.paid_events }} every 30 days</td></tr>
+          <tr><td>Photos in each one</td><td>{{ "{:,}".format(limits.free_photos) }}</td><td>{{ "{:,}".format(limits.paid_photos) }}</td></tr>
+          <tr><td>Storage for uploads</td><td>{{ limits.free_storage_gb }} GB</td><td>{{ limits.paid_storage_gb }} GB</td></tr>
+          <tr><td>Link and QR code to share</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Automatic updates from Google Drive</td><td>No</td><td>Yes</td></tr>
+          <tr><td>Your logo and colour</td><td>No</td><td>Yes</td></tr>
+          <tr><td>Printable QR code posters</td><td>No</td><td>Yes</td></tr>
+          <tr><td>Event reports</td><td>No</td><td>Yes</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p class="hint" style="margin:16px 0 0">Deleting an event doesn't give back a free place. Photos in Google Drive don't use storage. If a paid plan ends, your photos stay online and the paid features stop until you renew.</p>
+    </div>
+    {% endif %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

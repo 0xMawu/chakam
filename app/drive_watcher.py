@@ -20,7 +20,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 
-from app import churches, clustering, database, ingest_queue
+from app import churches, clustering, database, ingest_queue, plans
 from app.labels import SERVICE_NAME, format_date, format_service_label, parse_date
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,8 @@ _MAX_DEPTH = 6
 _MAX_FOLDERS = 1000
 # How long a folder is checked for photos added after it was first processed.
 _RECHECK_DAYS = 14
+
+NEEDS_PLAN = "Paused, because automatic updates are part of the paid plan. They carry on once your church has one."
 
 _check_now = threading.Event()
 
@@ -107,7 +109,8 @@ def _has_new_photos(folder) -> bool:
     since = (datetime.now(timezone.utc) - timedelta(days=_RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
     if folder["status"] != "processed" or folder["date_added"] < since:
         return False
-    return min(len(list_images_in_folder(folder["drive_folder_id"])), MAX_PHOTOS_PER_FOLDER) > folder["total_count"]
+    limit = plans.photo_limit(folder["church_id"], MAX_PHOTOS_PER_FOLDER)
+    return min(len(list_images_in_folder(folder["drive_folder_id"])), limit) > folder["total_count"]
 
 
 def check_watch(watch: dict) -> None:
@@ -115,6 +118,9 @@ def check_watch(watch: dict) -> None:
     saved for them to see on their Automatic updates page."""
     from app.drive_client import DriveConfigError, _get_service
 
+    if not plans.has_features(watch["church_id"]):
+        churches.record_watch_check(watch["id"], NEEDS_PLAN)
+        return
     error = None
     try:
         for found in find_service_folders(_get_service(), watch["parent_folder_id"]):
@@ -122,6 +128,11 @@ def check_watch(watch: dict) -> None:
             if existing is not None:
                 if existing["admin_account_id"] == watch["admin_account_id"] and _has_new_photos(existing):
                     _start_ingestion(existing["id"])
+                continue
+            if database.is_deleted_folder(watch["admin_account_id"], found["id"]):
+                continue
+            error = plans.event_problem(watch["church_id"], watch["admin_account_id"])
+            if error:
                 continue
             day = parse_date(found["parent_name"])
             label = format_date(day) if day else format_service_label(found["parent_name"]) or "Church service"

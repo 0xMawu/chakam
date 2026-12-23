@@ -13,6 +13,10 @@ itsdangerous==2.2.0
 google-api-python-client==2.149.0
 google-auth==2.35.0
 Pillow==10.4.0
+# Photo formats Pillow can't read alone: HEIC and AVIF, and camera raw files
+# (app/images.py). 0.22 is the last pillow-heif series that also reads AVIF.
+pillow-heif==0.22.0
+rawpy==0.28.0
 numpy>=1.26.4
 
 # Phase 7 §4 (detector/embedder swap) — SCRFD detection + ArcFace-class

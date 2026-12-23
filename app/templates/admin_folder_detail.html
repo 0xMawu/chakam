@@ -20,6 +20,7 @@
     </div>
     {% if folder.status != "processed" %}<div class="notice notice-privacy">The link works once this folder has been processed.</div>{% endif %}
     {% set visibility = folder.visibility %}
+    {% set poster_url = "/admin/folders/" ~ folder.id ~ "/poster" %}
     {% include "_share_panel.html" %}
     {% set edit_url = "/admin/folders/" ~ folder.id ~ "/edit" %}
     {% set event_name = folder.event_name or "Church service" %}

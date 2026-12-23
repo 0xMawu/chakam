@@ -3,6 +3,7 @@
 <head>
   {% set title = church.name %}
   {% include "_head.html" %}
+  {% include "_brand_head.html" %}
 </head>
 <body>
   {% set nav_active = "find" %}
@@ -14,6 +15,7 @@
       Choose another church
     </a>
     <div class="page-head">
+      {% include "_brand_logo.html" %}
       <span class="eyebrow">{{ church | place }}</span>
       <h1>{{ church.name }}</h1>
       <p class="lede">Choose the event you attended, then take a quick selfie to find every photo you're in.</p>

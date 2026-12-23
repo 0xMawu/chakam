@@ -1,11 +1,13 @@
 """Organiser pages about churches (setting yours up, who can use it, automatic
 updates, removal requests) and the site owner's page for all churches."""
 import logging
+import re
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
-from app import auth, churches, database, drive_watcher, ingest_queue, web
+from app import auth, branding, churches, database, drive_watcher, ingest_queue, object_storage, plans, web
 from app.drive_utils import InvalidDriveFolderLink, extract_folder_id
 
 logger = logging.getLogger(__name__)
@@ -41,13 +43,15 @@ def _my_church_page(request: Request, values: dict | None = None, error: str | N
 
 
 def _read_church_form(form) -> tuple[dict, str | None]:
-    values = {k: " ".join((form.get(k) or "").split()) for k in ("name", "town", "region", "country")}
+    values = {k: " ".join((form.get(k) or "").split()) for k in ("name", "town", "region", "country", "phone")}
     if len(churches.name_key(values["name"])) < 2:
         return values, "Type your church's name."
     if not values["town"]:
         return values, "Type the town or area your church is in."
     if max(len(values["name"]), len(values["town"])) > web.MAX_NAME_LENGTH:
         return values, f"Keep the name and town under {web.MAX_NAME_LENGTH} characters each."
+    if not 9 <= len(re.sub(r"\D", "", values["phone"])) <= 15:
+        return values, "Type a phone number for your church, such as 024 123 4567."
     if values["country"] not in churches.places():
         return values, "Choose a country."
     regions = churches.regions(values["country"])
@@ -165,6 +169,47 @@ async def edit_church(request: Request, church_id: int):
     return web.go("/admin/my-church")
 
 
+@router.post("/admin/my-church/{church_id}/brand")
+async def save_brand(request: Request, church_id: int):
+    """A church's logo and colour."""
+    redirect = auth.require_admin(request)
+    if redirect:
+        return redirect
+    admin_id = auth.get_admin_id(request)
+    church = churches.get(church_id)
+    if church is None or not churches.is_manager(church_id, admin_id):
+        return Response(status_code=404)
+    page = f"/admin/my-church#church-{church_id}"
+    if not plans.has_features(church_id):
+        web.flash(request, error="Your own logo and colour are part of the paid plan.")
+        return web.go(page)
+
+    form = await request.form()
+    logo = form.get("logo")
+    error = None
+    if form.get("remove_logo"):
+        await run_in_threadpool(branding.remove_logo, church, web.UPLOAD_CACHE_DIR)
+    elif getattr(logo, "filename", None):
+        data = await logo.read(branding.MAX_LOGO_BYTES + 1)
+        error = await run_in_threadpool(branding.store_logo, church, data, web.UPLOAD_CACHE_DIR)
+    churches.set_colour(church_id, branding.clean_colour(form.get("colour")) if form.get("use_colour") else None)
+    if error:
+        web.flash(request, error=error)
+    else:
+        database.insert_audit_log_v2(action="church_brand_changed", detail=church["name"], admin_account_id=admin_id)
+        web.flash(request, success="Saved. Guests see this on your church's pages.")
+    return web.go(page)
+
+
+@router.get("/church/{church_id}/logo")
+def church_logo(church_id: int):
+    church = churches.get(church_id)
+    data = object_storage.get(church["logo_key"], local_dir=web.UPLOAD_CACHE_DIR) if church and church["logo_key"] else None
+    if data is None:
+        return Response(status_code=404)
+    return Response(content=data, media_type="image/png", headers={"Cache-Control": "public, max-age=604800"})
+
+
 @router.post("/admin/my-church/{church_id}/people/{member_id}/{action}")
 def change_member(request: Request, church_id: int, member_id: int, action: str):
     redirect = auth.require_admin(request)
@@ -203,9 +248,11 @@ def _updates_page(request: Request, values: dict | None = None, error: str | Non
             "request": request,
             "watch": churches.get_watch(admin_id),
             "churches": churches.joined(admin_id),
+            "needs_plan": not any(plans.has_features(c["id"]) for c in churches.joined(admin_id)),
             "values": values or {},
             "share_address": drive_client.share_address(),
             "proof_code": web.drive_proof_code(admin_id),
+            "deleted": database.deleted_folders(admin_id),
             "minutes": max(1, round(drive_watcher.INTERVAL_SECONDS / 60)),
             "error": error or message["error"],
             "success": message["success"],
@@ -230,6 +277,8 @@ def _save_updates(request: Request, form):
     church = next((c for c in mine if str(c["id"]) == values["church_id"]), None)
     if church is None:
         return _updates_page(request, values, "Choose which church these photos are for.", 400)
+    if not plans.has_features(church["id"]):
+        return _updates_page(request, values, f"Automatic updates are part of the paid plan, which {church['name']} doesn't have yet.", 400)
     if not form.get("consent"):
         return _updates_page(request, values, "Please confirm that you have permission to share these photos.", 400)
     try:
@@ -240,6 +289,7 @@ def _save_updates(request: Request, form):
     if problem:
         return _updates_page(request, values, problem, 400)
     churches.save_watch(admin_id, church["id"], folder_id, values["visibility"])
+    database.record_drive_folder(church["id"], folder_id)
     database.insert_audit_log_v2(action="automatic_updates_on", detail=church["name"], admin_account_id=admin_id)
     drive_watcher.check_soon()
     web.flash(request, success="Automatic updates are on. Chakam is looking through your folder now.")
@@ -248,13 +298,22 @@ def _save_updates(request: Request, form):
 
 @router.post("/admin/updates", response_class=HTMLResponse)
 async def save_automatic_updates(request: Request):
-    from starlette.concurrency import run_in_threadpool
-
     redirect = web.require_church(request)
     if redirect:
         return redirect
     form = await request.form()
     return await run_in_threadpool(_save_updates, request, form)
+
+
+@router.post("/admin/updates/allow")
+def allow_deleted_service(request: Request, drive_folder_id: str = Form(...)):
+    redirect = web.require_church(request)
+    if redirect:
+        return redirect
+    if database.allow_folder_again(auth.get_admin_id(request), drive_folder_id):
+        drive_watcher.check_soon()
+        web.flash(request, success="Chakam will add that service again at the next check, if it's still in your folder.")
+    return web.go("/admin/updates")
 
 
 @router.post("/admin/updates/{action}")
@@ -263,8 +322,12 @@ def change_automatic_updates(request: Request, action: str):
     if redirect:
         return redirect
     admin_id = auth.get_admin_id(request)
-    if action not in ("on", "off", "check") or churches.get_watch(admin_id) is None:
+    watch = churches.get_watch(admin_id)
+    if action not in ("on", "off", "check") or watch is None:
         return Response(status_code=404)
+    if action != "off" and not plans.has_features(watch["church_id"]):
+        web.flash(request, error="Automatic updates are part of the paid plan.")
+        return web.go("/admin/updates")
     if action != "check":
         churches.set_watch_enabled(admin_id, action == "on")
         database.insert_audit_log_v2(action=f"automatic_updates_{action}", admin_account_id=admin_id)
@@ -338,12 +401,14 @@ def all_churches(request: Request, country: str = "", region: str = ""):
         return refused
     everything = churches.list_all()
     used = {c["country"] for c in everything}
+    duplicates = churches.possible_duplicates()
     shown = [c for c in everything if (not country or c["country"] == country) and (not region or c["region"] == region)]
     for church in shown:
-        likely = churches.find_similar(church["name"], church["country"], church["region"], exclude_id=church["id"])
+        likely = duplicates.get(church["id"], [])
         likely_ids = [c["id"] for c in likely]
         others = [c for c in everything if c["id"] != church["id"] and c["id"] not in likely_ids]
         church["likely_same"] = likely
+        church["plan"] = plans.summary(church)
         church["merge_choices"] = likely + sorted(others, key=lambda c: c["name"].lower())
     return web.templates.TemplateResponse(
         "admin_churches.html",
@@ -362,13 +427,17 @@ def all_churches(request: Request, country: str = "", region: str = ""):
 
 
 @router.post("/admin/churches/{church_id}/approve")
-def approve_church(request: Request, church_id: int):
+def approve_church(request: Request, church_id: int, checked: str = Form("")):
     refused = _owner_only(request)
     if refused:
         return refused
     church = churches.get(church_id)
+    likely = churches.possible_duplicates().get(church_id, [])
     if church is None:
         web.flash(request, error="That church no longer exists.")
+    elif likely and not checked:
+        web.flash(request, error=f"{church['name']} wasn't approved, because it may be a copy of {likely[0]['name']}. "
+                                 "Tick the box to say you've checked, or merge the two.")
     else:
         churches.approve(church_id)
         _log(request, "church_approved", church["name"])
@@ -406,8 +475,6 @@ async def delete_church(request: Request, church_id: int):
         web.flash(request, error=f"Nothing was deleted. Type the name exactly ({church['name']}) to confirm.")
         return web.go("/admin/churches")
 
-    from starlette.concurrency import run_in_threadpool
-
     error = await run_in_threadpool(_delete_church, church)
     if error:
         web.flash(request, error=error)
@@ -430,8 +497,9 @@ def _delete_church(church: dict) -> str | None:
         web.delete_stored_images(stored)
     for folder in folders:
         stored = database.stored_files_for(folder_id=folder["id"])
-        database.delete_folder(folder["id"])
+        database.delete_folder(folder["id"], keep_out=False)
         web.delete_stored_images(stored)
+    branding.remove_logo(church, web.UPLOAD_CACHE_DIR)
     churches.delete_empty(church["id"])
     return None
 

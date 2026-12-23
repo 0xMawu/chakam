@@ -9,6 +9,7 @@
           <div class="form-actions">
             <button type="button" class="btn btn-small" id="copy-link">Copy link</button>
             <a class="btn btn-small btn-secondary" href="{{ share.qr }}" download="chakam-qr-code.png">Download QR code</a>
+            {% if poster_url %}<a class="btn btn-small btn-secondary" href="{{ poster_url }}">Print a poster</a>{% endif %}
           </div>
         </div>
       </div>

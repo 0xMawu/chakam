@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "FAQs" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "faq" %}
+  {% include "_admin_nav.html" if signed_in else "_guest_nav.html" %}
+
+  <main class="page">
+    <div class="page-head">
+      <span class="eyebrow">Help</span>
+      <h1>Frequently asked questions</h1>
+      <p class="lede">Answers for guests and organisers, and who to contact when something goes wrong.</p>
+    </div>
+
+    <nav class="faq-jump" aria-label="Topics">
+      <a href="#contact">Contact</a>
+      <a href="#guests">Finding your photos</a>
+      <a href="#privacy">Privacy and removing photos</a>
+      <a href="#organisers">Setting up your church</a>
+      <a href="#adding-photos">Adding photos</a>
+      <a href="#automatic-updates">Automatic updates</a>
+      <a href="#organiser-account">Your organiser account</a>
+    </nav>
+
+    <section class="panel" id="contact">
+      <h2>Something went wrong. Who do I contact?</h2>
+      <dl class="contact-list">
+        <dt>A photo, a missing event or a link that doesn't open</dt>
+        <dd>Start with the church or person who shared the event with you. They choose the photos and who can see them.</dd>
+        <dt>A problem with Chakam, or a photo your organiser won't remove</dt>
+        <dd>Email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a> or call <a href="tel:+233543073084">+233 54 307 3084</a>.</dd>
+        <dt>Someone could be harmed by a photo</dt>
+        <dd>Hide it straight away with <strong>Remove this photo</strong>, then call us.</dd>
+        <dt>A privacy complaint we haven't settled</dt>
+        <dd>You can complain to Ghana's <a href="https://dpc.gov.gh" target="_blank" rel="noopener noreferrer">Data Protection Commission</a>.</dd>
+      </dl>
+      <p class="hint" style="margin:18px 0 0">Tell us the church, the event and its date, what you were doing and any message you saw. A screenshot helps, but please don't send a selfie.</p>
+    </section>
+
+    <h2 class="faq-title" id="guests">Finding your photos</h2>
+    <section class="panel faq">
+      <details id="find-photos">
+        <summary>How do I find my photos?</summary>
+        <ol>
+        <li>Open the link or QR code from your church. If you don't have one, go to <a href="/find">Find my photos</a> and search by church or by event.</li>
+        <li>Choose the service or event you were at.</li>
+        <li>Press <strong>Start camera</strong>, look straight at it, then press <strong>Find my photos</strong>.</li>
+        <li>Open the photos you like and download them.</li>
+        </ol>
+      </details>
+      <details id="account">
+        <summary>Do I need an account, or have to pay?</summary>
+        <p>No. Guests don't need an account and never pay.{% if not plans.enabled() %} Chakam is currently free for churches too.{% endif %}</p>
+      </details>
+      <details id="missing-event">
+        <summary>Why can't I find my church or event?</summary>
+        <ul>
+        <li>Many events are private and only open with a link or QR code. Ask your church for it.</li>
+        <li>New churches are listed once Chakam has approved them.</li>
+        <li>Check the country and region, or choose <strong>All regions</strong>.</li>
+        <li>Your church may not be on Chakam yet. Ask whoever takes its photos to add it.</li>
+        </ul>
+      </details>
+      <details id="no-match">
+        <summary>It didn't find any photos of me. What can I do?</summary>
+        <p>Try again in better light, facing the camera, without sunglasses or anything covering your face. If the photos were only just added, wait a while, because Chakam may still be going through them. It can also miss photos where you're far away or turned to the side. If it still finds nothing, ask the organiser whether you're in any of the photos.</p>
+      </details>
+      <details id="wrong-person">
+        <summary>It showed me photos of someone else. Why?</summary>
+        <p>Matching isn't perfect and can mix up people who look alike. Please don't share those photos. If it keeps happening, <a href="#contact">tell us</a> which event it was.</p>
+      </details>
+      <details id="camera">
+        <summary>The camera won't open. How do I fix it?</summary>
+        <ul>
+        <li>When your browser asks to use the camera, choose <strong>Allow</strong>. If you said no before, allow the camera for Chakam in your browser's settings and reload the page.</li>
+        <li>If you opened the link inside another app, such as WhatsApp or Instagram, open it in Chrome or Safari instead.</li>
+        <li>Close other apps that are using the camera.</li>
+        </ul>
+      </details>
+      <details id="too-many">
+        <summary>It says there's more than one face, or too many attempts</summary>
+        <p>Only your face should be in the picture, so ask others to step out of view. If you've searched many times in a row, wait five minutes and try again.</p>
+      </details>
+      <details id="save-iphone">
+        <summary>How do I save photos to my iPhone's Photos app?</summary>
+        <p>Open the photo and tap <strong>Save to Photos</strong>, then choose <strong>Save Image</strong> in the menu that opens. <strong>Save all to Photos</strong> does this for 10 photos at a time. If you don't see <strong>Save Image</strong>, close the menu, press and hold the photo, and choose <strong>Save to Photos</strong>.</p>
+      </details>
+      <details id="expired">
+        <summary>My photo link stopped working</summary>
+        <p>Links to your photos stop working after 2 hours, to keep them private. Take another selfie to get new ones, and download the photos you want to keep.</p>
+      </details>
+    </section>
+
+    <h2 class="faq-title" id="privacy">Privacy and removing photos</h2>
+    <section class="panel faq">
+      <details id="selfie">
+        <summary>Do you keep my selfie?</summary>
+        <p>No. It's used for one search and then discarded. The photos organisers add are scanned for faces, and the codes from those are kept until the photos are deleted. The <a href="/privacy">privacy policy</a> explains this in full.</p>
+      </details>
+      <details id="remove-photo">
+        <summary>How do I get a photo of me removed?</summary>
+        <ol>
+        <li>Take a selfie to find the photo, then open it.</li>
+        <li>Choose <strong>Remove this photo</strong>. It's hidden from all guests straight away.</li>
+        <li>The organiser then deletes it for good or puts it back.</li>
+        </ol>
+        <p>If you can't find it, don't want to take a selfie, or disagree with the organiser, email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a>.</p>
+      </details>
+      <details id="children">
+        <summary>What about photos of children?</summary>
+        <p>Organisers need a parent's or guardian's agreement before adding a child's photo. Children should only take a selfie with a parent or guardian's permission. To have a child's photo removed, use <strong>Remove this photo</strong> or email us.</p>
+      </details>
+      <details id="who-sees">
+        <summary>Who can see an event's photos?</summary>
+        <p>Guests see only the photos their selfie matches, which may include other people. The organiser who added the photos can see all of them. Private events need a link or QR code, and public ones can be searched by anyone.</p>
+      </details>
+    </section>
+
+    <h2 class="faq-title" id="organisers">Setting up your church</h2>
+    <section class="panel faq">
+      <details id="add-church">
+        <summary>How do I add my church?</summary>
+        <ol>
+        <li><a href="/admin/login">Sign in with Google</a>. Any Google account works.</li>
+        <li>Choose your country and region, then type your church's name and town.</li>
+        <li>If your church is suggested, choose <strong>Ask to join</strong>. If not, choose <strong>Add my church</strong>.</li>
+        </ol>
+        <p>You can add photos and share links as soon as you've added a church. If you asked to join one, its manager has to accept you first.</p>
+      </details>
+      <details id="approval">
+        <summary>Why is my church waiting for approval?</summary>
+        <p>Chakam checks new churches before listing them publicly. Until then, guests can still open your events with the link or QR code. If you've waited more than a few days, <a href="#contact">contact us</a>.</p>
+      </details>
+      <details id="team">
+        <summary>How do I let someone else add photos?</summary>
+        <p>Ask them to sign in, find your church and choose <strong>Ask to join</strong>. Then open <strong>My church</strong> from the menu and accept them.</p>
+      </details>
+      <details id="public-private">
+        <summary>Should my event be private or public?</summary>
+        <p>Private events open only with your link or QR code. Public ones are listed on your church's page once the church is approved. Choose private if you're unsure. You can change it later.</p>
+      </details>
+      <details id="share">
+        <summary>How do I share an event with guests?</summary>
+        <p>Open the event, or choose <strong>Share</strong> next to a Drive folder. Copy the link into your group chat, or download the QR code and show it on a screen or print it.</p>
+      </details>
+      {% if plans.enabled() %}
+      {% set limits = plans.settings() %}
+      <details id="plans">
+        <summary>What does Chakam cost for churches?</summary>
+        <p>Each church gets {{ limits.free_events }} free events and services in total. After that, a paid plan costs {% for period, price in plans.on_sale().items() %}{{ plans.money(price) }} for {{ plans.PERIODS[period] }}{{ " or " if not loop.last }}{% endfor %}. It covers everyone who adds photos for the church. Sign in and open <strong>Your plan</strong> to see what's included.</p>
+      </details>
+      <details id="paying">
+        <summary>How do I pay, and does it renew by itself?</summary>
+        <p>Open <strong>Your plan</strong> and follow the steps. You send mobile money from any network to the number shown, then type in the transaction ID. Your plan starts once we've confirmed the payment. Nothing renews by itself. Chakam reminds you on your organiser pages in the last {{ plans.REMIND_DAYS }} days, and paying early adds to the time you have left.</p>
+      </details>
+      <details id="plan-ends">
+        <summary>What happens when a paid plan ends?</summary>
+        <p>Your photos stay online and guests can still find them. You can't add more events once your free ones are used, and automatic updates, your logo and colour, posters and reports stop until you renew.</p>
+      </details>
+      {% endif %}
+      <details id="permission">
+        <summary>What permission do I need?</summary>
+        <p>Your church must allow you to share the photos, and people must be told they'll be matched by face. For children, a parent or guardian must agree. The <a href="/terms#before-you-add-photos">terms of service</a> list everything.</p>
+      </details>
+    </section>
+
+    <h2 class="faq-title" id="adding-photos">Adding photos</h2>
+    <section class="panel faq">
+      <details id="which-way">
+        <summary>Should I upload photos or link a Google Drive folder?</summary>
+        <ul>
+        <li><strong>Upload</strong> if the photos are on your phone or computer.</li>
+        <li><strong>Link a folder</strong> if they're already in Google Drive.</li>
+        <li><strong>Use automatic updates</strong> if you add a new Drive folder for every service.</li>
+        </ul>
+      </details>
+      <details id="upload">
+        <summary>How do I upload photos?</summary>
+        <ol>
+        <li>Open <strong>Event photos</strong> from the menu and choose <strong>New event</strong>.</li>
+        <li>Enter the name and date, choose who can find it and confirm that you have permission.</li>
+        <li>Choose <strong>Create event and add photos</strong>, select your photos and upload them.</li>
+        <li>Keep the page open until the upload finishes. Chakam then finds the faces by itself.</li>
+        </ol>
+        <p>Photos can be up to {{ max_photo_mb }} MB each. An event holds up to {{ "{:,}".format(max_event_photos) }} photos{% if plans.enabled() %} on the free plan and {{ "{:,}".format(plans.settings().paid_photos) }} on a paid one{% else %}, and an account can add {{ events_per_month }} events in 30 days{% endif %}.</p>
+      </details>
+      <details id="formats">
+        <summary>Which photo formats work? Can I use iPhone photos?</summary>
+        <p>Yes, iPhone photos (HEIC) work. So do JPEG, PNG, WebP, AVIF, TIFF, BMP, GIF and PSD files, and raw files from most cameras. Guests always get JPEG copies, which open on any phone or computer. Raw files are usually too big to upload, so <a href="#link-folder">link a Google Drive folder</a> for those.</p>
+      </details>
+      <details id="link-folder">
+        <summary>How do I link a Google Drive folder?</summary>
+        <ol>
+        <li>Put the photos directly in one Drive folder. Chakam doesn't look in folders inside it.</li>
+        <li>In Google Drive, open the folder, choose <strong>Share</strong> and add {% if share_address %}<code class="copyable">{{ share_address }}</code>{% else %}the Chakam address shown on your <a href="/admin/church">Church photos</a> page{% endif %} as a <strong>Viewer</strong>.</li>
+        <li>In Chakam, open <strong>Church photos</strong> from the menu. Enter the event's name and date, and paste the folder's link.</li>
+        <li>Choose who can find the photos, confirm that you have permission and choose <strong>Add folder</strong>.</li>
+        <li>Find the folder in the list below and choose <strong>Process</strong>. The progress bar shows how far it is.</li>
+        </ol>
+        <p>Chakam can only read the folder. It can't change or delete anything in your Drive. It adds up to {{ "{:,}".format(max_folder_photos) }} photos from each folder{% if plans.enabled() %} on the free plan and {{ "{:,}".format(plans.settings().paid_photos) }} on a paid one{% endif %}.</p>
+      </details>
+      <details id="folder-error">
+        <summary>Chakam can't open my folder</summary>
+        <ul>
+        <li>Check that you shared the folder itself, as a Viewer, with the exact address Chakam shows you.</li>
+        <li>Check that the link is to a folder, not to a photo or a shortcut.</li>
+        <li>If the folder belongs to another Google account, Chakam gives you a code. Make an empty folder with that code as its name inside your folder, then try again. You can delete it afterwards.</li>
+        </ul>
+      </details>
+      <details id="delete-event">
+        <summary>How do I delete an event or folder?</summary>
+        <p>For uploads, open the event and choose <strong>Delete program</strong>. For Drive folders, choose <strong>Delete</strong> next to the folder on the <strong>Church photos</strong> page. Both remove the photos and face data from Chakam and can't be undone. Your originals in Google Drive aren't touched.</p>
+      </details>
+    </section>
+
+    <h2 class="faq-title" id="automatic-updates">Automatic updates</h2>
+    <section class="panel faq">
+      <details id="updates-what">
+        <summary>What are automatic updates?</summary>
+        <p>Chakam checks your Google Drive about every {{ check_minutes }} minute{{ '' if check_minutes == 1 else 's' }} and adds each new service by itself, so you don't have to paste a link every week. {{ "They're part of the paid plan." if plans.enabled() else "Any organiser can use them." }}</p>
+      </details>
+      <details id="updates-setup">
+        <summary>How do I turn them on?</summary>
+        <ol>
+        <li>In Google Drive, make one main folder for your church's photos.</li>
+        <li>Inside it, make a folder for each service, named with its date, such as <strong>2026-12-20</strong> or <strong>20 December 2026</strong>.</li>
+        <li>Inside each date, make a folder named <strong>outside</strong> and put the photos you want to share in it.</li>
+        <li>Share the main folder with {% if share_address %}<code class="copyable">{{ share_address }}</code>{% else %}the address shown on the <a href="/admin/updates">Automatic updates</a> page{% endif %} as a <strong>Viewer</strong>.</li>
+        <li>In Chakam, open <strong>Automatic updates</strong> from the menu, paste the main folder's link and turn it on.</li>
+        </ol>
+        <p>If the main folder belongs to another Google account, the page shows a code to use as the name of an empty folder inside it.</p>
+      </details>
+      <details id="updates-missing">
+        <summary>Why hasn't my new service appeared?</summary>
+        <ul>
+        <li>The photos must be in a folder named exactly <strong>outside</strong>, inside the date's folder. Chakam ignores photos anywhere else.</li>
+        <li>Check that the main folder is still shared with Chakam.</li>
+        <li>Open <strong>Automatic updates</strong> to see when it last checked and any problem it found, then choose <strong>Check now</strong>.</li>
+        </ul>
+      </details>
+      <details id="updates-late">
+        <summary>Can I add photos to a service later?</summary>
+        <p>Yes. Chakam looks for extra photos in a service's folder for 14 days after it was first added. After that, put the extra photos in a new date folder with its own <strong>outside</strong> folder, and they'll be added as a separate set.</p>
+      </details>
+      <details id="updates-delete">
+        <summary>How do I delete a service that was added automatically?</summary>
+        <p>Choose <strong>Delete</strong> next to it on the <strong>Church photos</strong> page. Chakam won't add it again, even if it's still in your Drive folder. If you change your mind, open <strong>Automatic updates</strong>, then <strong>Services you deleted</strong>, and choose <strong>Allow again</strong>. Photos that guests asked to have removed stay out.</p>
+      </details>
+      <details id="updates-off">
+        <summary>What happens if I turn them off?</summary>
+        <p>Chakam stops adding new services. The ones already added stay until you delete them.</p>
+      </details>
+    </section>
+
+    <h2 class="faq-title" id="organiser-account">Your organiser account</h2>
+    <section class="panel faq">
+      <details id="removal-requests">
+        <summary>What do I do with a removal request?</summary>
+        <p>Open <strong>Removal requests</strong> from the menu. The photo is already hidden. Choose <strong>Remove for good</strong>, or <strong>Put it back</strong> if it was asked for by mistake. Don't put it back if the person in it still objects. Please check this page regularly, because Chakam doesn't send emails about new requests.</p>
+      </details>
+      <details id="close-account">
+        <summary>How do I close my account?</summary>
+        <p>Delete your events and folders, then email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a> from the Google account you sign in with and ask us to close it.</p>
+      </details>
+    </section>
+
+  </main>
+
+  {% include "_foot.html" %}
+  <script>
+    // Open the answer that a link points to.
+    function openAnswer() {
+      var target = document.getElementById(location.hash.slice(1));
+      if (target && target.tagName === 'DETAILS') { target.open = true; target.scrollIntoView(); }
+    }
+    window.addEventListener('hashchange', openAnswer);
+    openAnswer();
+  </script>
+</body>
+</html>

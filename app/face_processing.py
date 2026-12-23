@@ -30,14 +30,14 @@ dimension -- only the tuning constants and `EMBEDDING_DIM` do.
 Deliberately stateless / single-image-in, list-of-faces-out: no DB or
 Drive knowledge here so it stays independently testable.
 """
-import io
 import logging
 import os
 import time
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image, ImageOps
+
+from app.images import open_photo
 
 logger = logging.getLogger(__name__)
 
@@ -137,24 +137,17 @@ def _face_quality_metrics(rgb: np.ndarray, bbox: tuple[int, int, int, int]) -> d
 
 
 def _load_rgb_array(image_bytes: bytes) -> np.ndarray:
+    # Detection cost scales with pixel count, and modern phone photos
+    # routinely run 3000-4000px on the long edge -- several times more
+    # pixels than detection actually needs to find faces reliably.
+    # Downscaling first is the standard fix and cuts detection time
+    # dramatically with no meaningful accuracy loss. bounding_box is in
+    # these downscaled coordinates, so anything that crops a face has to
+    # open the photo at the same size.
     try:
-        img = Image.open(io.BytesIO(image_bytes))
-        img = ImageOps.exif_transpose(img)  # correct for EXIF orientation
-        img = img.convert("RGB")
-        # Detection cost scales with pixel count, and modern phone photos
-        # routinely run 3000-4000px on the long edge -- several times more
-        # pixels than detection actually needs to find faces reliably.
-        # Downscaling first (rather than detecting at full resolution) is
-        # the standard fix and cuts detection time dramatically with no
-        # meaningful accuracy loss for clustering purposes. bounding_box
-        # is only ever stored, never used to crop a display image (see
-        # database.py/ingestion.py), so working in downscaled coordinates
-        # throughout is safe.
-        if max(img.size) > MAX_DETECTION_DIMENSION:
-            img.thumbnail((MAX_DETECTION_DIMENSION, MAX_DETECTION_DIMENSION), Image.LANCZOS)
+        return np.array(open_photo(image_bytes, MAX_DETECTION_DIMENSION, colours=False))
     except Exception as e:
         raise ImageDecodeError(f"Could not decode image: {e}") from e
-    return np.array(img)
 
 
 _face_app = None  # lazily built insightface.app.FaceAnalysis, cached per process

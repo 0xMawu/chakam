@@ -28,7 +28,7 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from app import clustering, database
+from app import clustering, database, plans
 from app.drive_client import DriveConfigError, download_image_bytes, list_images_in_folder
 from app.face_processing import ImageDecodeError, detect_faces, embedding_to_blob
 
@@ -51,18 +51,16 @@ def _pregenerate_face_thumb(face_id: int, face, image_bytes: bytes) -> None:
     try:
         import json
         from io import BytesIO
-        from PIL import Image, ImageOps
+        from PIL import Image
         from app import object_storage
         from app.face_processing import MAX_DETECTION_DIMENSION
+        from app.images import open_photo
         from pathlib import Path
 
         cache_key = f"{face_id}.jpg"
         face_thumb_cache_dir = Path(__file__).parent.parent / "data" / "face_thumb_cache"
 
-        img = Image.open(BytesIO(image_bytes))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        if max(img.size) > MAX_DETECTION_DIMENSION:
-            img.thumbnail((MAX_DETECTION_DIMENSION, MAX_DETECTION_DIMENSION), Image.LANCZOS)
+        img = open_photo(image_bytes, MAX_DETECTION_DIMENSION)
 
         top, right, bottom, left = face.bounding_box
         face_h, face_w = bottom - top, right - left
@@ -124,13 +122,15 @@ def process_folder(folder_id: int, control=None) -> None:
             drive_folder_id, folder_id,
         )
 
-    if len(images) > MAX_PHOTOS_PER_FOLDER:
+    limit = plans.photo_limit(folder["church_id"], MAX_PHOTOS_PER_FOLDER)
+    database.set_folder_left_out(folder_id, max(0, len(images) - limit))
+    if len(images) > limit:
         database.insert_audit_log_v2(
             action="folder_over_limit",
-            detail=f"{folder['label']}: only the first {MAX_PHOTOS_PER_FOLDER} of {len(images)} photos were used",
+            detail=f"{folder['label']}: only the first {limit} of {len(images)} photos were used",
             admin_account_id=folder["admin_account_id"],
         )
-        images = images[:MAX_PHOTOS_PER_FOLDER]
+        images = images[:limit]
 
     known = database.known_drive_files([img.file_id for img in images])
     to_process = [img for img in images if img.file_id not in known]

@@ -42,6 +42,7 @@
         </ol>
       </details>
 
+      {% include "_plan_reminder.html" %}
       {% include "_messages.html" %}
 
       <form method="post" action="/admin/folders">
@@ -141,11 +142,14 @@
               {% if f.failed_count and f.status not in ("processing", "paused") %}
               <span class="hint" style="display:block;margin:0">{{ f.failed_count }} photo{{ "" if f.failed_count == 1 else "s" }} couldn't be read</span>
               {% endif %}
+              {% if f.left_out and f.status not in ("processing", "paused") %}
+              <span class="hint" style="display:block;margin:0">{{ f.left_out }} left out, over the limit</span>
+              {% endif %}
             </td>
             <td>
               <div class="row-actions">
               <a href="/admin/folders/{{ f.id }}" class="btn btn-small btn-secondary">Share</a>
-              {% if f.status in ("pending", "error", "cancelled") or (f.status == "processed" and f.failed_count) %}
+              {% if f.status in ("pending", "error", "cancelled") or (f.status == "processed" and (f.failed_count or f.left_out)) %}
               <form method="post" action="/admin/folders/{{ f.id }}/process">
                 <button type="submit" class="btn btn-small">
                   {{ "Process" if f.status == "pending" else "Retry" }}
@@ -174,9 +178,7 @@
     </div>
   </main>
 
-  <footer class="site-footer">
-    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
-  </footer>
+  {% include "_site_footer.html" %}
   <script>
     // Live progress: poll status for any folder currently processing/paused
     // so the progress bar, stamp, and buttons update in place without the

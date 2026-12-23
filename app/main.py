@@ -46,6 +46,7 @@ import json
 import logging
 import os
 import secrets
+import threading
 import uuid
 from pathlib import Path
 
@@ -59,8 +60,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import (
-    auth, church_routes, churches, clustering, database, drive_watcher, event_faces, ingest_queue,
-    matching, object_storage, oauth, security, tokens, web,
+    auth, branding, church_routes, churches, clustering, database, drive_watcher, event_faces, images, ingest_queue,
+    matching, object_storage, oauth, plan_routes, plans, reports, security, tokens, web,
 )
 from app.drive_utils import InvalidDriveFolderLink, extract_folder_id
 from app.face_processing import ImageDecodeError, detect_faces
@@ -117,6 +118,7 @@ app.add_middleware(
 
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
 app.include_router(church_routes.router)
+app.include_router(plan_routes.router)
 
 
 def _mark_device(request: Request) -> None:
@@ -161,6 +163,7 @@ def on_startup():
     except Exception:
         logger.exception("Skipping stuck-folder reconciliation -- couldn't reach Redis.")
 
+    event_faces.retry_unread_once()
     event_faces.wake(UPLOAD_CACHE_DIR)  # finish photos a restart interrupted
     drive_watcher.start()
 
@@ -168,6 +171,47 @@ def on_startup():
 @app.get("/", response_class=HTMLResponse)
 def root(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
+
+
+# ---------------------------------------------------------------------------
+# Help and policies: open to everyone, with the organiser menu when signed in
+# ---------------------------------------------------------------------------
+
+def _info_page(request: Request, template: str, **context):
+    signed_in = auth.get_admin_id(request) is not None
+    return templates.TemplateResponse(template, {"request": request, "signed_in": signed_in, **context})
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_page(request: Request):
+    return _info_page(request, "privacy.html")
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_page(request: Request):
+    return _info_page(request, "terms.html")
+
+
+@app.get("/faq", response_class=HTMLResponse)
+def faq_page(request: Request):
+    """The limits shown here come from the settings, so the answers stay true."""
+    from app import drive_client, ingestion
+
+    return _info_page(
+        request,
+        "faq.html",
+        check_minutes=max(1, round(drive_watcher.INTERVAL_SECONDS / 60)),
+        max_folder_photos=plans.photo_limit(None, ingestion.MAX_PHOTOS_PER_FOLDER),
+        max_event_photos=plans.photo_limit(None, MAX_PHOTOS_PER_PROGRAM),
+        max_photo_mb=MAX_PHOTO_SIZE // (1024 * 1024),
+        events_per_month=web.EVENTS_PER_MONTH,
+        share_address=drive_client.share_address() if auth.get_admin_id(request) is not None else None,
+    )
+
+
+@app.get("/faqs")
+def faqs_redirect():
+    return web.go("/faq", 301)
 
 
 # ---------------------------------------------------------------------------
@@ -397,7 +441,7 @@ def _add_folder(request: Request, form):
     admin_id = auth.get_admin_id(request)
     values, error = web.read_event_form(form, admin_id)
     values["drive_link"] = (form.get("drive_link") or "").strip()
-    error = error or web.over_event_limit(admin_id)
+    error = error or web.over_event_limit(admin_id, values["church_id"])
     folder_id = None
     if not error:
         try:
@@ -409,6 +453,8 @@ def _add_folder(request: Request, form):
             error = "You've already added that folder."
         elif database.folder_exists(folder_id):
             error = "Someone else has already added that folder."
+            # Shown to the site owner as a sign of the same church twice.
+            database.record_drive_folder(values["church_id"], folder_id)
         else:
             error = web.drive_folder_problem(folder_id, admin_id)
     if error:
@@ -419,6 +465,7 @@ def _add_folder(request: Request, form):
         folder_id, values["drive_link"], label, admin_account_id=admin_id, church_id=values["church_id"],
         event_name=values["name"], event_date=values["event_date"], visibility=values["visibility"],
     )
+    database.allow_folder_again(admin_id, folder_id)
     database.insert_audit_log_v2(
         action="folder_added", detail=f"{values['name']}, {label} ({folder_id})", admin_account_id=admin_id
     )
@@ -877,7 +924,7 @@ def admin_face_thumbnail(request: Request, face_id: int):
     import json
     from io import BytesIO
 
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     from app.drive_client import download_image_bytes
     from app.face_processing import MAX_DETECTION_DIMENSION
@@ -887,10 +934,7 @@ def admin_face_thumbnail(request: Request, face_id: int):
 
     try:
         raw = download_image_bytes(face["drive_file_id"])
-        img = Image.open(BytesIO(raw))
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        if max(img.size) > MAX_DETECTION_DIMENSION:
-            img.thumbnail((MAX_DETECTION_DIMENSION, MAX_DETECTION_DIMENSION), Image.LANCZOS)
+        img = images.open_photo(raw, MAX_DETECTION_DIMENSION)
 
         top, right, bottom, left = json.loads(face["bounding_box"])
         # Pad ~35% of the face's own size on each side so the crop reads
@@ -924,16 +968,17 @@ def admin_face_thumbnail(request: Request, face_id: int):
 
 
 
+# How many photos are fetched and resized at once. A page of results asks for
+# dozens together, and opening them all at the same time can use up the
+# server's memory, so the rest wait their turn.
+_PHOTO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("PHOTOS_AT_ONCE", "4")))
+
+
 def _resize_photo(raw: bytes, size: str) -> bytes:
     from io import BytesIO
 
-    from PIL import Image, ImageOps
-
-    # Phones store rotation as metadata, which a re-save drops.
-    img = ImageOps.exif_transpose(Image.open(BytesIO(raw)))
-    img.thumbnail((PHOTO_SIZES[size], PHOTO_SIZES[size]))
     buf = BytesIO()
-    img.convert("RGB").save(buf, format="JPEG", quality=80)
+    images.open_photo(raw, PHOTO_SIZES[size], small_read=True).save(buf, format="JPEG", quality=80)
     return buf.getvalue()
 
 
@@ -960,7 +1005,8 @@ def _build_or_get_cached_photo_thumbnail(drive_file_id: str, size: str = "thumb"
     from app.drive_client import download_image_bytes
 
     try:
-        thumb_bytes = _resize_photo(download_image_bytes(drive_file_id), size)
+        with _PHOTO_SLOTS:
+            thumb_bytes = _resize_photo(download_image_bytes(drive_file_id), size)
 
         object_storage.put(cache_key, thumb_bytes, local_dir=THUMB_CACHE_DIR)
 
@@ -1029,14 +1075,16 @@ def _guest_image(file_id: str, src: str, size: str) -> bytes | None:
     """A resized photo, from Drive or from our own storage."""
     if src != "program":
         return _build_or_get_cached_photo_thumbnail(file_id, size)
-    original = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
-    if original is None:
-        return None
-    try:
-        return _resize_photo(original, size)
-    except Exception as e:
-        logger.warning("Couldn't resize event photo %s: %s", file_id, e)
-        return original
+    with _PHOTO_SLOTS:
+        original = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
+        if original is None:
+            logger.warning("Event photo %s isn't in storage", file_id)
+            return None
+        try:
+            return _resize_photo(original, size)
+        except Exception as e:
+            logger.warning("Couldn't resize event photo %s: %s", file_id, e)
+            return original
 
 
 # ---------------------------------------------------------------------------
@@ -1045,7 +1093,7 @@ def _guest_image(file_id: str, src: str, size: str) -> bytes | None:
 # No auth per spec Section 4 ("no auth for the member-facing selfie flow").
 
 @app.get("/find/photo/{token}")
-def find_photo(token: str, download: int = 0, filename: str = "", size: str = "thumb"):
+def find_photo(request: Request, token: str, download: int = 0, filename: str = "", size: str = "thumb"):
     """
     Phase 6: the public, token-gated counterpart to /admin/photo/{id}.
     Serves a photo for the member-facing gallery, but only for a token
@@ -1056,8 +1104,8 @@ def find_photo(token: str, download: int = 0, filename: str = "", size: str = "t
 
     When download=0 (default): returns a 300px thumbnail for fast gallery
     rendering, or a 1600px version with size=large for the opened photo.
-    When download=1: returns the full-resolution original so the saved file
-    is not a thumbnail. The optional ``filename`` query param sets the
+    When download=1: returns the photo at full size, as a JPEG, so the saved
+    file is not a thumbnail and opens everywhere. The optional ``filename`` query param sets the
     Content-Disposition filename so the browser saves it with the right name.
     """
     photo_ref = tokens.verify_photo_token(token)
@@ -1078,17 +1126,20 @@ def find_photo(token: str, download: int = 0, filename: str = "", size: str = "t
 
         # Full-resolution download — bypass the thumbnail cache entirely.
         try:
-            if src == "program":
-                image_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
-                if image_bytes is None:
-                    return Response(status_code=404)
-            else:
-                from app.drive_client import download_image_bytes
-                image_bytes = download_image_bytes(file_id)
+            with _PHOTO_SLOTS:
+                if src == "program":
+                    image_bytes = object_storage.get(file_id, local_dir=UPLOAD_CACHE_DIR)
+                    if image_bytes is None:
+                        return Response(status_code=404)
+                else:
+                    from app.drive_client import download_image_bytes
+                    image_bytes = download_image_bytes(file_id)
+                image_bytes = images.to_jpeg(image_bytes)
         except Exception as e:
             logger.warning("find_photo: failed to fetch full-res photo %s: %s", file_id, e)
             return Response(status_code=404)
 
+        reports.count_saved(request, [file_id])
         return Response(
             content=image_bytes,
             media_type="image/jpeg",
@@ -1172,6 +1223,11 @@ def _open_folder(request: Request, folder_id: int) -> dict | None:
     return dict(folder)
 
 
+def _brand(event: dict) -> dict | None:
+    """The logo and colour of an event's church, if it has its own."""
+    return branding.for_church(churches.get(event["church_id"])) if event["church_id"] else None
+
+
 def _back_to_church(event: dict) -> str:
     church = churches.get(event["church_id"]) if event["church_id"] else None
     return f"/church/{church['id']}" if church and church["status"] == "approved" else "/find"
@@ -1235,7 +1291,12 @@ def church_page(request: Request, church_id: int):
     request.session["church_id"] = church_id
     return templates.TemplateResponse(
         "events.html",
-        {"request": request, "church": church, "events": guest_event_list(churches.public_events(church_id))},
+        {
+            "request": request,
+            "church": church,
+            "events": guest_event_list(churches.public_events(church_id)),
+            "brand": branding.for_church(church),
+        },
     )
 
 
@@ -1273,6 +1334,7 @@ def find_photos_scan(request: Request, folder_id: int):
         "folder_id": folder_id,  # tells the capture JS which folder to scope
         "folder_label": f"{folder['event_name']}, {label}" if folder["event_name"] not in ("", label) else label,
         "back_url": _back_to_church(folder),
+        "brand": _brand(folder),
         "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
     })
 
@@ -1380,6 +1442,7 @@ def event_find(request: Request, program_id: int):
             "program_name": program["name"],
             "capture_url": f"/events/{program_id}/find/capture",
             "back_url": _back_to_church(program),
+            "brand": _brand(program),
         },
     )
 
@@ -1399,6 +1462,7 @@ async def event_capture(request: Request, program_id: int):
     if refusal:
         return refusal
     matched = await run_in_threadpool(matching.find_matching_photos_scoped, embedding, program_id)
+    await run_in_threadpool(reports.count_search, request, "program", program_id, bool(matched))
 
     if not matched:
         return JSONResponse(
@@ -1449,6 +1513,7 @@ def event_results(request: Request, program_id: int):
             "request": request,
             "program": program,
             "back_url": _back_to_church(program),
+            "brand": _brand(program),
             "photo_tokens": [tokens.sign_photo_token(key, src="program") for key in storage_keys],
             "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
         },
@@ -1456,7 +1521,7 @@ def event_results(request: Request, program_id: int):
 
 
 @app.get("/download/{token}")
-def bulk_download(token: str):
+def bulk_download(request: Request, token: str):
     """
     Streams a ZIP archive of all matched photos referenced by a signed
     download token minted by sign_download_token (see app/tokens.py).
@@ -1472,7 +1537,7 @@ def bulk_download(token: str):
     payload = tokens.verify_download_token(token)
     if not payload:
         return Response(status_code=403)
-    return _zip_response(payload.get("refs", []), payload.get("label", "photos"))
+    return _zip_response(request, payload.get("refs", []), payload.get("label", "photos"))
 
 
 class _ZipSink:
@@ -1515,6 +1580,7 @@ def _zip_stream(refs: list[dict], base_name: str):
                     )
                     if data is None:
                         raise FileNotFoundError("photo not in storage")
+                data = images.to_jpeg(data)
             except Exception as e:
                 missing += 1
                 logger.warning("ZIP download: skipping unavailable photo: %s", e)
@@ -1529,9 +1595,10 @@ def _zip_stream(refs: list[dict], base_name: str):
     yield sink.take()
 
 
-def _zip_response(refs: list[dict], label: str) -> StreamingResponse:
+def _zip_response(request: Request, refs: list[dict], label: str) -> StreamingResponse:
     hidden = churches.hidden_files([r["file_id"] for r in refs])
     refs = [r for r in refs if r["file_id"] not in hidden]
+    reports.count_saved(request, [r["file_id"] for r in refs])
     import re
 
     # ASCII only: the name goes into an HTTP header.
@@ -1548,7 +1615,7 @@ def _zip_response(refs: list[dict], label: str) -> StreamingResponse:
 
 
 @app.post("/find/download.zip")
-def find_download_zip(photo_tokens: str = Form(...), label: str = Form("photos")):
+def find_download_zip(request: Request, photo_tokens: str = Form(...), label: str = Form("photos")):
     """"Download all" on the results pages. A form post (not a link), since
     a few hundred signed tokens are too long for a URL. Only photos whose
     token is still valid are included."""
@@ -1556,7 +1623,7 @@ def find_download_zip(photo_tokens: str = Form(...), label: str = Form("photos")
     refs = [r for r in refs if r is not None]
     if not refs:
         return Response("These download links have expired. Please scan again.", status_code=410)
-    return _zip_response(refs, label)
+    return _zip_response(request, refs, label)
 
 
 @app.post("/find/download")
@@ -1631,6 +1698,7 @@ async def find_capture(request: Request):
     if refusal:
         return refusal
     matched_photos = await run_in_threadpool(matching.find_matching_photos_by_folder, embedding, folder_id)
+    await run_in_threadpool(reports.count_search, request, "folder", folder_id, bool(matched_photos))
 
     if not matched_photos:
         return JSONResponse(
@@ -1709,7 +1777,7 @@ async def create_program(request: Request):
     admin_id = auth.get_admin_id(request)
     form = await request.form()
     values, error = web.read_event_form(form, admin_id)
-    error = error or web.over_event_limit(admin_id)
+    error = error or web.over_event_limit(admin_id, values["church_id"])
     if error:
         return _events_page(request, form=True, values=values, error=error, status_code=400)
     if not form.get("create_anyway"):
@@ -1810,8 +1878,9 @@ def program_detail(request: Request, program_id: int):
             "today": _today(),
             "share": web.share_details(request, program["share_code"]),
             "progress": event_faces.progress(program_id),
-            "max_photos": MAX_PHOTOS_PER_PROGRAM,
+            "max_photos": plans.photo_limit(program["church_id"], MAX_PHOTOS_PER_PROGRAM),
             "max_photo_mb": MAX_PHOTO_SIZE // (1024 * 1024),
+            "photo_extensions": ",".join(images.PHOTO_EXTENSIONS),
             **web.take_flash(request),
         },
     )
@@ -1882,10 +1951,18 @@ async def upload_photos(request: Request, program_id: int):
     files = [f for f in form.getlist("photos") if getattr(f, "filename", None)]
     if not files:
         return JSONResponse({"error": "No photos were received."}, status_code=400)
-    room = MAX_PHOTOS_PER_PROGRAM - program["photo_count"]
+    limit = plans.photo_limit(program["church_id"], MAX_PHOTOS_PER_PROGRAM)
+    room = limit - program["photo_count"]
     if len(files) > room:
         return JSONResponse(
-            {"error": f"An event can hold {MAX_PHOTOS_PER_PROGRAM} photos, and this one has room for {max(0, room)} more."},
+            {"error": f"An event can hold {limit:,} photos, and this one has room for {max(0, room)} more."},
+            status_code=400,
+        )
+
+    if plans.storage_full(program["church_id"]):
+        return JSONResponse(
+            {"error": "Your church has used all its storage. Delete an event you no longer need, "
+                      "or open Your plan from the menu for more."},
             status_code=400,
         )
 
@@ -1909,14 +1986,21 @@ def _store_event_photo(program_id: int, upload) -> str | None:
     data = upload.file.read(MAX_PHOTO_SIZE + 1)
     if len(data) > MAX_PHOTO_SIZE:
         return f"bigger than {MAX_PHOTO_SIZE // (1024 * 1024)} MB"
-    if not (upload.content_type or "").startswith("image/") or not data:
-        return "not a photo"
-    safe_name = "".join(c for c in upload.filename if c.isalnum() or c in "-_.")[-80:]
-    storage_key = f"programs/{program_id}/{uuid.uuid4().hex}_{safe_name}"
+    # Judged by what's in the file, since browsers don't recognise every
+    # format. Kept as a JPEG, so it's quick to show and opens for every guest.
     try:
-        if not object_storage.put(storage_key, data, local_dir=UPLOAD_CACHE_DIR, content_type=upload.content_type):
+        data = images.to_jpeg(data)
+    except Exception as e:
+        logger.info("Couldn't read an uploaded file for program id=%s: %s", program_id, e)
+        return "not a photo Chakam can read"
+    safe_name = "".join(c for c in Path(upload.filename).stem if c.isalnum() or c in "-_")[-80:]
+    storage_key = f"programs/{program_id}/{uuid.uuid4().hex}_{safe_name}.jpg"
+    try:
+        if not object_storage.put(storage_key, data, local_dir=UPLOAD_CACHE_DIR, content_type="image/jpeg"):
             return "couldn't be saved, please try again"
-        database.insert_program_photo(program_id=program_id, storage_key=storage_key, faces_status="pending")
+        database.insert_program_photo(
+            program_id=program_id, storage_key=storage_key, faces_status="pending", size_bytes=len(data)
+        )
         database.increment_photo_count(program_id)
     except Exception:
         logger.exception("Couldn't store an uploaded photo for program id=%s", program_id)

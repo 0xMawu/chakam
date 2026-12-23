@@ -1,0 +1,3 @@
+{% for note in admin_nav(request).reminders %}
+    <div class="notice notice-privacy">{{ note }} <a href="/admin/plan">Renew it</a></div>
+{% endfor %}

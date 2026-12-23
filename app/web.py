@@ -11,7 +11,7 @@ from fastapi import Request
 from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app import auth, churches, database, object_storage
+from app import auth, churches, database, object_storage, plans
 from app.labels import format_timestamp_date
 
 logger = logging.getLogger(__name__)
@@ -46,11 +46,14 @@ def admin_nav(request: Request) -> dict:
     return {
         "is_owner": is_owner,
         "waiting": churches.count_waiting() if is_owner else 0,
+        "payments": plans.count_waiting_payments() if is_owner else 0,
         "removals": churches.count_removal_requests(admin_id) if admin_id is not None else 0,
+        "reminders": plans.reminders(churches.joined(admin_id)) if admin_id is not None else [],
     }
 
 
 templates.env.globals["admin_nav"] = admin_nav
+templates.env.globals["plans"] = plans
 
 
 def go(url: str, status_code: int = 303) -> RedirectResponse:
@@ -150,7 +153,9 @@ def read_event_form(form, admin_id: int, *, consent_needed: bool = True) -> tupl
     return values, None
 
 
-def over_event_limit(admin_id: int) -> str | None:
+def over_event_limit(admin_id: int, church_id: int) -> str | None:
+    if plans.enabled():
+        return plans.event_problem(church_id, admin_id)
     if auth.is_site_owner(admin_id) or churches.count_recent_events(admin_id) < EVENTS_PER_MONTH:
         return None
     return f"You've added {EVENTS_PER_MONTH} events in the last 30 days, which is the most one account can add."

@@ -19,6 +19,18 @@ _lock = threading.Lock()
 _running = False
 
 
+def retry_unread_once() -> None:
+    """Photos that failed before Chakam could read every format get one more
+    try, the first time this version starts."""
+    done = "retried_unread_photos"
+    if database.get_watcher_state(done):
+        return
+    with database.get_connection() as conn:
+        conn.execute("UPDATE photos SET faces_status = 'pending' WHERE faces_status = 'failed'")
+        conn.commit()
+    database.set_watcher_state(done, "yes")
+
+
 def wake(upload_dir) -> None:
     """Start working through pending photos, unless that's already happening."""
     global _running

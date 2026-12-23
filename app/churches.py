@@ -129,6 +129,59 @@ def find_same(name: str, town: str, country: str) -> dict | None:
     return next((dict(r) for r in rows if _simplify(r["town"]) == town_key), None)
 
 
+# ---------------------------------------------------------------------------
+# Spotting the same church added twice
+# ---------------------------------------------------------------------------
+
+# Two churches in one town need less of a likeness to be worth a second look.
+_SIMILAR_IN_SAME_TOWN = 0.6
+
+
+def phone_key(phone: str) -> str:
+    """The last nine digits, so 024 123 4567 and +233 24 123 4567 match."""
+    return re.sub(r"\D", "", phone or "")[-9:]
+
+
+def possible_duplicates() -> dict[int, list[dict]]:
+    """For every church, the others it may be a copy of and why, for the site
+    owner to check before approving it. Only ever a hint: churches do share
+    names, and one photographer can work for several."""
+    with database.get_connection() as conn:
+        everyone = [dict(r) for r in conn.execute("SELECT * FROM churches ORDER BY id").fetchall()]
+        folders: dict[int, set[str]] = {}
+        for r in conn.execute(
+            "SELECT church_id, drive_folder_id FROM church_drive_folders "
+            "UNION SELECT church_id, parent_folder_id FROM drive_watches WHERE church_id IS NOT NULL"
+        ).fetchall():
+            folders.setdefault(r[0], set()).add(r[1])
+        managers: dict[int, set[int]] = {}
+        for r in conn.execute(
+            "SELECT church_id, admin_account_id FROM church_members WHERE role = 'manager' AND status = 'approved'"
+        ).fetchall():
+            managers.setdefault(r[0], set()).add(r[1])
+
+    found: dict[int, list[dict]] = {c["id"]: [] for c in everyone}
+    for i, a in enumerate(everyone):
+        for b in everyone[i + 1:]:
+            reasons = []
+            same_town = _simplify(a["town"]) == _simplify(b["town"])
+            alike = likeness(a["name_key"], b["name_key"]) if a["country"] == b["country"] else 0
+            if alike >= (_SIMILAR_IN_SAME_TOWN if same_town else _SIMILAR_ENOUGH):
+                reasons.append("similar name in the same town" if same_town else "similar name")
+            if len(phone_key(a["phone"])) == 9 and phone_key(a["phone"]) == phone_key(b["phone"]):
+                reasons.append("same phone number")
+            if folders.get(a["id"], set()) & folders.get(b["id"], set()):
+                reasons.append("same Drive folder")
+            if managers.get(a["id"], set()) & managers.get(b["id"], set()):
+                reasons.append("same manager")
+            if reasons:
+                found[a["id"]].append({**b, "reasons": reasons})
+                found[b["id"]].append({**a, "reasons": reasons})
+    for others in found.values():
+        others.sort(key=lambda c: -len(c["reasons"]))
+    return found
+
+
 def list_public(country: str = "", region: str = "", search: str = "") -> list[dict]:
     """Approved churches for guests, with how many public sets of photos
     each one has ready."""
@@ -262,13 +315,13 @@ def count_pending_by(admin_id: int) -> int:
         ).fetchone()["n"]
 
 
-def create(name: str, town: str, region: str, country: str, admin_id: int, approved: bool) -> int:
+def create(name: str, town: str, region: str, country: str, phone: str, admin_id: int, approved: bool) -> int:
     """Add a church and make this person its manager."""
     with database.get_connection() as conn:
         church_id = conn.execute(
-            "INSERT INTO churches (name, name_key, town, region, country, status, created_by) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (name, name_key(name), town, region, country, "approved" if approved else "pending", admin_id),
+            "INSERT INTO churches (name, name_key, town, region, country, phone, status, created_by) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, name_key(name), town, region, country, phone, "approved" if approved else "pending", admin_id),
         ).lastrowid
         conn.execute(
             "INSERT INTO church_members (church_id, admin_account_id, role, status) VALUES (?, ?, 'manager', 'approved')",
@@ -279,12 +332,24 @@ def create(name: str, town: str, region: str, country: str, admin_id: int, appro
         return church_id
 
 
-def update(church_id: int, name: str, town: str, region: str, country: str) -> None:
+def update(church_id: int, name: str, town: str, region: str, country: str, phone: str) -> None:
     with database.get_connection() as conn:
         conn.execute(
-            "UPDATE churches SET name = ?, name_key = ?, town = ?, region = ?, country = ? WHERE id = ?",
-            (name, name_key(name), town, region, country, church_id),
+            "UPDATE churches SET name = ?, name_key = ?, town = ?, region = ?, country = ?, phone = ? WHERE id = ?",
+            (name, name_key(name), town, region, country, phone, church_id),
         )
+        conn.commit()
+
+
+def set_logo(church_id: int, logo_key: str | None) -> None:
+    with database.get_connection() as conn:
+        conn.execute("UPDATE churches SET logo_key = ? WHERE id = ?", (logo_key, church_id))
+        conn.commit()
+
+
+def set_colour(church_id: int, colour: str | None) -> None:
+    with database.get_connection() as conn:
+        conn.execute("UPDATE churches SET brand_colour = ? WHERE id = ?", (colour, church_id))
         conn.commit()
 
 
@@ -348,6 +413,19 @@ def _adopt_unassigned(conn, church_id: int, admin_id: int) -> None:
             f"UPDATE {table} SET church_id = ? WHERE admin_account_id = ? AND church_id IS NULL",
             (church_id, admin_id),
         )
+    # Their free places move with them, but not those of events long deleted.
+    conn.execute(
+        "UPDATE event_uses SET church_id = ? WHERE admin_account_id = ? AND church_id IS NULL AND ("
+        "(kind = 'program' AND event_id IN (SELECT id FROM programs WHERE church_id = ?)) OR "
+        "(kind = 'folder' AND event_id IN (SELECT id FROM folders WHERE church_id = ?)))",
+        (church_id, admin_id, church_id, church_id),
+    )
+    conn.execute(
+        "INSERT INTO church_drive_folders (church_id, drive_folder_id) "
+        "SELECT church_id, drive_folder_id FROM folders WHERE church_id = ? "
+        "ON CONFLICT (church_id, drive_folder_id) DO NOTHING",
+        (church_id,),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -456,8 +534,21 @@ def merge(from_id: int, into_id: int) -> None:
     Its people keep their access; they become managers only if the church
     they're moving to has none."""
     with database.get_connection() as conn:
-        for table in ("programs", "folders", "drive_watches"):
+        for table in ("programs", "folders", "drive_watches", "event_uses", "payments"):
             conn.execute(f"UPDATE {table} SET church_id = ? WHERE church_id = ?", (into_id, from_id))
+        conn.execute(
+            "INSERT INTO church_drive_folders (church_id, drive_folder_id) "
+            "SELECT CAST(? AS INTEGER), drive_folder_id FROM church_drive_folders WHERE church_id = ? "
+            "ON CONFLICT (church_id, drive_folder_id) DO NOTHING",
+            (into_id, from_id),
+        )
+        conn.execute("DELETE FROM church_drive_folders WHERE church_id = ?", (from_id,))
+        # Whichever plan lasts longer carries on.
+        plans = conn.execute("SELECT paid_until FROM churches WHERE id IN (?, ?)", (from_id, into_id)).fetchall()
+        conn.execute(
+            "UPDATE churches SET paid_until = ? WHERE id = ?",
+            (max((p["paid_until"] for p in plans if p["paid_until"]), default=None), into_id),
+        )
         has_manager = conn.execute(
             "SELECT 1 FROM church_members WHERE church_id = ? AND role = 'manager' AND status = 'approved'",
             (into_id,),
@@ -494,6 +585,9 @@ def delete_empty(church_id: int) -> None:
     """Remove a church whose events and folders have already been deleted."""
     with database.get_connection() as conn:
         conn.execute("DELETE FROM drive_watches WHERE church_id = ?", (church_id,))
+        conn.execute("DELETE FROM church_drive_folders WHERE church_id = ?", (church_id,))
+        for table in ("event_uses", "payments"):
+            conn.execute(f"UPDATE {table} SET church_id = NULL WHERE church_id = ?", (church_id,))
         conn.execute("DELETE FROM church_members WHERE church_id = ?", (church_id,))
         conn.execute("DELETE FROM churches WHERE id = ?", (church_id,))
         conn.commit()

@@ -52,9 +52,9 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
           </div>
           <p>Click to select photos, or drag and drop here</p>
-          <small>JPEG, PNG or HEIC &middot; Up to {{ max_photo_mb }} MB each, {{ max_photos }} photos in all</small>
+          <small>Any photo format, including iPhone HEIC &middot; Up to {{ max_photo_mb }} MB each, {{ max_photos }} photos in all</small>
           <input type="file" id="photo-input" name="photos" multiple
-                 accept="image/jpeg,image/png,image/heic,image/heif"
+                 accept="image/*,{{ photo_extensions }}"
                  onchange="handleFileSelect(this.files)">
         </div>
 
@@ -87,6 +87,7 @@
     </div>
 
     {% set visibility = program.visibility %}
+    {% set poster_url = "/admin/events/programs/" ~ program.id ~ "/poster" %}
     {% include "_share_panel.html" %}
     {% set edit_url = "/admin/events/programs/" ~ program.id ~ "/edit" %}
     {% set event_name = program.name %}
@@ -127,9 +128,7 @@
 
   </main>
 
-  <footer class="site-footer">
-    <p>&copy; 2026 Mawuenam Anyawoe. All rights reserved.</p>
-  </footer>
+  {% include "_site_footer.html" %}
 
   <script>
     var MAX_BYTES = {{ max_photo_mb }} * 1024 * 1024;

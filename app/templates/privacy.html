@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Privacy policy" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% include "_admin_nav.html" if signed_in else "_guest_nav.html" %}
+
+  <main class="page">
+    <div class="page-head">
+      <span class="eyebrow">Effective 23rd December, 2026</span>
+      <h1>Privacy policy</h1>
+    </div>
+
+    <article class="panel legal">
+      <details class="contents">
+        <summary>On this page</summary>
+        <ul>
+          <li><a href="#the-main-points">The main points</a></li>
+          <li><a href="#who-we-are">Who we are</a></li>
+          <li><a href="#what-we-collect-and-why">What we collect and why</a></li>
+          <li><a href="#how-face-matching-works">How face matching works</a></li>
+          <li><a href="#our-reasons-for-using-your-data">Our reasons for using your data</a></li>
+          <li><a href="#who-can-see-your-information">Who can see your information</a></li>
+          <li><a href="#how-long-we-keep-it">How long we keep it</a></li>
+          <li><a href="#removing-a-photo-of-you">Removing a photo of you</a></li>
+          <li><a href="#your-rights">Your rights</a></li>
+          <li><a href="#children">Children</a></li>
+          <li><a href="#cookies">Cookies</a></li>
+          <li><a href="#security">Security</a></li>
+          <li><a href="#changes-and-contact">Changes and contact</a></li>
+        </ul>
+      </details>
+      <p>Chakam helps people find photos of themselves from church services and events. You take a selfie, and Chakam looks for your face in the photos from one event. This policy explains what we collect, why, who can see it and how to have it removed.</p>
+      <h2 id="the-main-points">The main points</h2>
+      <ul>
+      <li><strong>Your selfie is not saved.</strong> We use it for one search, then discard it.</li>
+      <li><strong>Photos added by organisers are scanned for faces.</strong> We store a numerical code for each face we find, including the faces of people who have never used Chakam.</li>
+      <li><strong>You can ask for a photo of you to be removed.</strong> It is hidden from guests straight away, then the organiser decides whether to delete it.</li>
+      <li><strong>We don’t sell your data, show adverts or use analytics trackers.</strong></li>
+      </ul>
+      <h2 id="who-we-are">Who we are</h2>
+      <p>Chakam (https://chakam.up.railway.app) is run by Mawuenam Kofi Anyawoe, Cassava Street, Adenta, Ghana. “We” and “us” mean this operator.</p>
+      <p><strong>Organisers</strong> are the people who add photos for a church. They and their church choose which photos to add, who can find them and when to delete them. We are responsible for how Chakam handles those photos. <strong>Guests</strong> are people who look for their photos. Guests don’t need an account.</p>
+      <h2 id="what-we-collect-and-why">What we collect and why</h2>
+      <div class="table-wrap">
+      <table>
+      <thead>
+      <tr>
+      <th>Who</th>
+      <th>What we collect</th>
+      <th>Why</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+      <td data-label="Who">Guests</td>
+      <td data-label="What we collect">A selfie and the face code made from it, held in memory only during the search</td>
+      <td data-label="Why">To find your photos in the event you chose</td>
+      </tr>
+      <tr>
+      <td data-label="Who">Guests</td>
+      <td data-label="What we collect">Your chosen country, region and church, the private event links you opened, your latest event matches and a random device number, all kept in a cookie</td>
+      <td data-label="Why">To remember your choices, show your results and limit repeated scans</td>
+      </tr>
+      <tr>
+      <td data-label="Who">Guests and organisers</td>
+      <td data-label="What we collect">Your IP address and basic technical records of visits</td>
+      <td data-label="Why">To prevent misuse, keep Chakam running and fix faults</td>
+      </tr>
+      <tr>
+      <td data-label="Who">People in photos</td>
+      <td data-label="What we collect">The photos (uploaded originals, or smaller copies of photos kept in Google Drive), a code for each face, the position of each face and, for some photos, a small cropped picture of the face</td>
+      <td data-label="Why">To match selfies and help organisers check the results</td>
+      </tr>
+      <tr>
+      <td data-label="Who">People in photos</td>
+      <td data-label="What we collect">Groups of faces that appear to be the same person, without names</td>
+      <td data-label="Why">To help organisers check the results</td>
+      </tr>
+      <tr>
+      <td data-label="Who">Organisers</td>
+      <td data-label="What we collect">Your name, email address and Google account number, received when you sign in with Google</td>
+      <td data-label="Why">To create your account and keep it secure</td>
+      </tr>
+      <tr>
+      <td data-label="Who">Organisers</td>
+      <td data-label="What we collect">Your church, its location, phone number and logo, your role, your events, your Google Drive folder links and a log of what you do in Chakam</td>
+      <td data-label="Why">To run your church’s pages, spot churches added twice and keep a record of changes</td>
+      </tr>
+      {% if plans.enabled() %}
+      <tr>
+      <td data-label="Who">Organisers who pay</td>
+      <td data-label="What we collect">What was paid for, the amount, the date, the transaction ID and the mobile money number you paid from. We never see your PIN</td>
+      <td data-label="Why">To give your church its plan and keep payment records</td>
+      </tr>
+      {% endif %}
+      <tr>
+      <td data-label="Who">Guests</td>
+      <td data-label="What we collect">Totals for each event of how many people searched and saved photos, without who they were. Your cookie remembers which events already counted you</td>
+      <td data-label="Why">To show organisers how their event did</td>
+      </tr>
+      <tr>
+      <td data-label="Who">Anyone asking for a removal</td>
+      <td data-label="What we collect">Which photo, and when you asked. We don’t ask for your name or a reason</td>
+      <td data-label="Why">To hide the photo and tell the organiser</td>
+      </tr>
+      </tbody>
+      </table>
+      </div>
+      <p>We never receive your Google password. We don’t store your Google profile picture or the access keys Google issues when you sign in.</p>
+      <p>Which church or event you attend can suggest your religious beliefs. We treat that as sensitive information.</p>
+      <h2 id="how-face-matching-works">How face matching works</h2>
+      <ol>
+      <li>When an organiser adds photos, our software finds each face and turns it into a list of numbers, called a face code.</li>
+      <li>When you take a selfie, the same software makes a face code from it.</li>
+      <li>Chakam compares your code with the codes from the one event or service you chose, and shows you the photos that look close enough.</li>
+      <li>Your selfie and its code are then discarded. They are never written to our database or storage.</li>
+      </ol>
+      <p>This runs on our own hosted server. We don’t send faces to an outside face recognition company, and we don’t use your photos to train face recognition software.</p>
+      <p><strong>Matching can be wrong.</strong> It can miss photos of you or show you a photo of someone who looks like you. Chakam also can’t check that the person in front of the camera is the person searching. Matched photos may include other people, so please respect their privacy.</p>
+      <h2 id="our-reasons-for-using-your-data">Our reasons for using your data</h2>
+      <ul>
+      <li><strong>Selfies:</strong> your consent. You choose to start the camera and search. If you don’t want to be scanned, don’t take a selfie. You can ask the organiser for your photos instead.</li>
+      <li><strong>Photos and face codes:</strong> the permission organisers must have before adding photos. They must confirm that their church allows it, that people were told they would be matched by face, and that a parent or guardian agreed for any children. We rely on that confirmation and don’t check it ourselves.</li>
+      <li><strong>Organiser accounts:</strong> to provide the service you sign up for.</li>
+      <li><strong>Technical records and activity logs:</strong> our legitimate interest in keeping Chakam secure and working.</li>
+      </ul>
+      <p>If your photo was added without your permission, <a href="#removing-a-photo-of-you">ask for it to be removed</a>.</p>
+      <h2 id="who-can-see-your-information">Who can see your information</h2>
+      <ul>
+      <li><strong>Guests:</strong> someone whose selfie matches a photo can view and download it, including everyone else in it. Public events can be searched by anyone who picks that church. Private events can be searched by anyone who has the link or QR code, and links can be passed on.</li>
+      <li><strong>The organiser who added the photos:</strong> can see those photos, the cropped faces and the face groups. They can also download a copy of their own data, including face codes.</li>
+      <li><strong>Other organisers in the same church:</strong> the church’s managers can see the name and email address of anyone who joins or asks to join. An organiser adding an event that already exists may be shown the email address of the person who added it.</li>
+      <li><strong>Chakam’s operator:</strong> can see every church and its managers’ email addresses, and has technical access to stored data to run and repair the service.</li>
+      <li><strong>Authorities:</strong> we may share information where the law requires it.</li>
+      </ul>
+      <p>We use these companies to run Chakam:</p>
+      <div class="table-wrap">
+      <table>
+      <thead>
+      <tr>
+      <th>Company</th>
+      <th>What it does</th>
+      <th>What it handles</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+      <td data-label="Company">Railway</td>
+      <td data-label="What it does">Hosts the website and its storage</td>
+      <td data-label="What it handles">Everything Chakam stores, plus technical records of visits</td>
+      </tr>
+      <tr>
+      <td data-label="Company">Google</td>
+      <td data-label="What it does">Organiser sign-in, Google Drive photos and the fonts on our pages</td>
+      <td data-label="What it handles">Organiser account details, the Drive folders organisers share with us, and the IP address of anyone who opens a page</td>
+      </tr>
+      <tr>
+      <td data-label="Company">NEON</td>
+      <td data-label="What it does">Hosts the database</td>
+      <td data-label="What it handles">Accounts, events, face codes and activity logs, but not the photos</td>
+      </tr>
+      </tbody>
+      </table>
+      </div>
+      <p>Chakam can only read the Drive folders organisers share with it. It can’t change or delete anything in them. We use what we get from Google only to provide Chakam.</p>
+      <p>These companies may store data outside Ghana. Our servers are in California, USA.</p>
+      <h2 id="how-long-we-keep-it">How long we keep it</h2>
+      <div class="table-wrap">
+      <table>
+      <thead>
+      <tr>
+      <th>Information</th>
+      <th>How long</th>
+      </tr>
+      </thead>
+      <tbody>
+      <tr>
+      <td data-label="Information">Selfie and its face code</td>
+      <td data-label="How long">Only while the search runs, usually seconds</td>
+      </tr>
+      <tr>
+      <td data-label="Information">Links to your matched photos</td>
+      <td data-label="How long">Each link stops working after 2 hours. For events, reopening your results page makes new links while the cookie lasts</td>
+      </tr>
+      <tr>
+      <td data-label="Information">Cookie</td>
+      <td data-label="How long">14 days after your last visit</td>
+      </tr>
+      <tr>
+      <td data-label="Information">Photos, face codes, cropped faces and face groups</td>
+      <td data-label="How long">Until the organiser deletes the photo’s event or folder, a removal request is approved, or we delete the church</td>
+      </tr>
+      <tr>
+      <td data-label="Information">Organiser accounts and activity logs</td>
+      <td data-label="How long">Until you ask us to delete them, unless the law requires us to keep them</td>
+      </tr>
+      {% if plans.enabled() %}
+      <tr>
+      <td data-label="Information">Payment records</td>
+      <td data-label="How long">As long as tax and accounting law requires</td>
+      </tr>
+      {% endif %}
+      <tr>
+      <td data-label="Information">Technical records of visits</td>
+      <td data-label="How long">Up to 30 days</td>
+      </tr>
+      </tbody>
+      </table>
+      </div>
+      <p>Chakam doesn’t delete old events automatically. Copies that guests or organisers have already downloaded are outside our control.</p>
+      <h2 id="removing-a-photo-of-you">Removing a photo of you</h2>
+      <ol>
+      <li>Take a selfie to find the photo.</li>
+      <li>Open it and choose <strong>Remove this photo</strong>. It is hidden from all guests immediately.</li>
+      <li>The organiser then deletes it for good or puts it back.</li>
+      </ol>
+      <p>If the organiser deletes it, we delete the face codes and every copy we store. For photos from Google Drive, we keep only a reference number so that the photo isn’t added again. The original stays in the organiser’s Drive, so ask them to delete that too.</p>
+      <p>If you can’t find the photo, don’t want to take a selfie, or disagree with the organiser’s decision, email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a>.</p>
+      <h2 id="your-rights">Your rights</h2>
+      <p>Under Ghana’s <a target="_blank" rel="noopener noreferrer" href="https://ghalii.org/akn/gh/act/2012/843/eng@2012-05-18">Data Protection Act, 2012 (Act 843)</a>, you can:</p>
+      <ul>
+      <li>ask what information we hold about you and who has received it</li>
+      <li>ask us to correct or delete information that is wrong, out of date, excessive or unlawfully obtained</li>
+      <li>object to our use of your information, or withdraw your consent</li>
+      <li>ask us to stop any use that causes you unjustified harm or distress</li>
+      <li>complain to the <a target="_blank" rel="noopener noreferrer" href="https://dpc.gov.gh">Data Protection Commission</a></li>
+      </ul>
+      <p>Email <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a> to use any of these rights. We’ll reply within 40 days, and sooner where the law requires it. We may need to confirm who you are first. If you live outside Ghana, your local law may give you further rights.</p>
+      <h2 id="children">Children</h2>
+      <p>Children may appear in church photos. Organisers must have a parent’s or guardian’s agreement before adding them. Chakam doesn’t check anyone’s age, so children should only take a selfie with a parent or guardian’s permission.</p>
+      <p>A parent or guardian can ask us to remove a child’s photo by emailing <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a>.</p>
+      <h2 id="cookies">Cookies</h2>
+      <p>Chakam uses one cookie of its own. It keeps organisers signed in and remembers the guest details listed above. It is signed so that it can’t be altered unnoticed. Your browser also remembers whether you chose light or dark mode. We don’t use advertising or tracking cookies.</p>
+      <h2 id="security">Security</h2>
+      <p>Pages are sent over an encrypted connection. Photo links expire, private events need a link, and organisers can only open their own photos and faces. No system is completely secure. If someone gains access to your information without permission, we’ll tell the Data Protection Commission and the people affected as soon as reasonably practicable. If we have no way to contact someone, we’ll post a notice on Chakam.</p>
+      <h2 id="changes-and-contact">Changes and contact</h2>
+      <p>If we change this policy, we’ll update this page and the date at the top.</p>
+      <p>Questions or requests: <a href="mailto:anyawoemprog@gmail.com">anyawoemprog@gmail.com</a>, or Mawuenam Kofi Anyawoe, Cassava Street, Adenta, Ghana.</p>
+    </article>
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

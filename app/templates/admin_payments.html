@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Payments" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "payments" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form" style="max-width:48rem">
+    <div class="page-head">
+      <span class="eyebrow">Only you can see this page</span>
+      <h1>Payments</h1>
+      <p class="lede">{{ plans.money(this_month) }} received this month.</p>
+    </div>
+
+    {% include "_messages.html" %}
+
+    <div class="panel">
+      <div class="title-row">
+        <h2>Paid plans</h2>
+        <span class="badge {{ 'active' if plans.enabled() else 'inactive' }}">{{ "On" if plans.enabled() else "Off" }}</span>
+      </div>
+      {% if plans.enabled() %}
+      <p class="hint">Churches send mobile money to {{ plans.show_number(limits.pay_number) }} and type in the transaction ID. Their plan starts when you confirm it here. To turn plans off, set both prices to 0.</p>
+      {% else %}
+      <p class="hint">Nothing is limited or charged yet, and every church has every feature. Plans turn on once you save both of these below:</p>
+      <ul class="steps">
+        <li>{{ "Done: " if limits.pay_number }}The mobile money number churches should pay to.</li>
+        <li>{{ "Done: " if plans.on_sale() }}At least one price.</li>
+      </ul>
+      {% endif %}
+    </div>
+
+    {% if waiting %}
+    <div class="panel">
+      <h2>Waiting for you</h2>
+      <p class="hint">Look for each one in your own wallet's messages or statement. Don't rely on a screenshot or a forwarded message. If they paid from another network, the ID you got may be different, so check the number and amount too.</p>
+      {% for p in waiting %}
+      <div class="pay-row">
+        <p><strong>{{ plans.money(p.amount) }} from {{ plans.show_number(p.sent_from) }}</strong><br>
+          Transaction ID <span class="pay-id">{{ p.reference }}</span></p>
+        <p class="hint">{{ p.church_name }}, {{ plans.PERIODS[p.period] }}. Sent in {{ p.created_at | nice_date }}{% if p.email %} by {{ p.email }}{% endif %}.{% if p.church_id is none %} This church has been deleted.{% endif %}</p>
+        <div class="form-actions">
+          <form method="post" action="/admin/payments/{{ p.id }}/received"><button type="submit" class="btn btn-small">Money received</button></form>
+          <form method="post" action="/admin/payments/{{ p.id }}/not-found"><button type="submit" class="btn btn-small btn-secondary">Can't find it</button></form>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="/admin/payments/settings" class="panel">
+      <h2>Prices and limits</h2>
+      <p class="hint">Changes apply straight away. Churches that have already paid keep the time they bought. Put 0 to take a price off sale.</p>
+      <h3>Where churches pay</h3>
+      <div class="filter-row">
+        <div class="field"><label for="pay_number">Mobile money number</label>
+          <input type="tel" id="pay_number" name="pay_number" value="{{ plans.show_number(limits.pay_number) if limits.pay_number }}" placeholder="e.g. 024 123 4567"></div>
+        <div class="field"><label for="pay_name">Name on the wallet</label>
+          <input type="text" id="pay_name" name="pay_name" value="{{ limits.pay_name }}" maxlength="80"></div>
+        <div class="field"><label for="pay_network">Network</label>
+          <select id="pay_network" name="pay_network">{% for n in plans.NETWORKS %}<option{{ " selected" if n == limits.pay_network }}>{{ n }}</option>{% endfor %}</select></div>
+      </div>
+      <h3>Prices</h3>
+      <div class="filter-row">
+        {% for name, label in [("month_price", "Price for 1 month (GHS)"), ("year_price", "Price for 1 year (GHS)")] %}
+        <div class="field"><label for="{{ name }}">{{ label }}</label>
+          <input type="text" inputmode="decimal" id="{{ name }}" name="{{ name }}" value="{{ '%.2f' | format(limits[name] / 100) if limits[name] % 100 else limits[name] // 100 }}" required></div>
+        {% endfor %}
+      </div>
+      {% for plan, label in [("free", "Free plan"), ("paid", "Paid plan")] %}
+      <h3>{{ label }}</h3>
+      <div class="filter-row">
+        {% for name, what in [("events", "Events and services, in total" if plan == "free" else "Events and services, every 30 days"), ("photos", "Photos in each one"), ("storage_gb", "Storage for uploads (GB)")] %}
+        {% set field = plan ~ "_" ~ name %}
+        <div class="field"><label for="{{ field }}">{{ what }}</label>
+          <input type="text" inputmode="numeric" id="{{ field }}" name="{{ field }}" value="{{ limits[field] }}" required></div>
+        {% endfor %}
+      </div>
+      {% endfor %}
+      <button type="submit" class="btn">Save</button>
+    </form>
+
+    <div class="panel">
+      <h2>Payments received</h2>
+      {% if payments %}
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Date</th><th>Church</th><th>Plan</th><th>Amount</th><th>Transaction ID</th></tr></thead>
+        <tbody>
+          {% for p in payments %}
+          <tr>
+            <td>{{ (p.paid_at or p.created_at) | nice_date }}</td>
+            <td>{{ p.church_name }}<span class="hint" style="display:block;margin:0">{{ p.email or "" }}</span></td>
+            <td>{{ plans.PERIODS[p.period] }}{% if p.church_id is none %}<span class="hint" style="display:block;margin:0">Church deleted</span>{% endif %}</td>
+            <td>{{ plans.money(p.amount) }}</td>
+            <td class="folder-id">{{ p.reference }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <p class="empty-state">No payments yet.</p>
+      {% endif %}
+      <p class="hint" style="margin:16px 0 0">To give a church a plan yourself, for example after a cash payment, use <a href="/admin/churches">All churches</a>.</p>
+    </div>
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>
