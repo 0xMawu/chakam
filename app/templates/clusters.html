@@ -1,16 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>People Clusters — CHAKAM</title>
-    <link rel="icon" type="image/png" href="../static/favicon.svg">
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+  {% set title = "People" %}
+  {% include "_head.html" %}
 </head>
 <body>
   {% set nav_active = 'clusters' %}
@@ -18,9 +10,11 @@
 
   <main class="page page-wide">
     <div class="page-head">
-      <span class="eyebrow">Admin</span>
-      <h1>People Clusters</h1>
+      <h1>People</h1>
+      <p class="lede">Chakam groups the faces in your Google Drive photos by person. Only you see this, and guests' searches work without it.</p>
     </div>
+
+    {% include "_messages.html" %}
 
     <div id="group-bar" class="group-bar" hidden>
       <span id="group-bar-count" class="hint">0 selected</span>
@@ -28,24 +22,15 @@
       <button type="button" id="group-bar-clear" class="btn btn-small btn-secondary">Clear</button>
     </div>
 
-    <div class="panel">
-      <p class="hint" style="margin-bottom:0">
-        Each card below is one person in that folder — "Person #N", numbered
-        fresh within each folder rather than by a global id that only ever
-        grows, so "Person #2 in this week's folder" stays meaningful even
-        after reclustering. A person the app hasn't confidently grouped
-        with anyone else yet still gets a Person # of their own, marked
-        "not yet matched" &mdash; they're just as much a person as any other
-        card, only with one photo so far. Tick "Select to group" on two or
-        more not-yet-matched cards (even across different folders — the
-        same person often only shows up once per week) and use the bar
-        above to merge them into a single person in one go. Click any
-        thumbnail to see every photo for that person, and use the move
-        control there to fix a wrong grouping: pull a face out of a
-        cluster it doesn't belong in, or drop it into the cluster it
-        should have joined.
-      </p>
-    </div>
+    <details class="panel">
+      <summary>Fix a mistake</summary>
+      <ul class="steps">
+        <li><strong>Two cards are the same person:</strong> tick both, then choose Group into one person. This works for faces that aren't matched yet.</li>
+        <li><strong>A photo is under the wrong person:</strong> open the card and move that photo.</li>
+        <li><strong>Start over:</strong> group everyone again. This undoes the changes you made by hand.</li>
+      </ul>
+      <form method="post" action="/admin/cluster" onsubmit="return window.confirm('Group everyone again? Changes you made by hand will be lost.')"><button type="submit" class="btn btn-small btn-secondary">Group everyone again</button></form>
+    </details>
 
     {% for folder in folders %}
     <div class="panel">
@@ -56,32 +41,32 @@
       <div class="cluster-grid">
         {% for item in folder.cards %}
         {% if item.type == "cluster" and item.representative %}
-        <div class="cluster-card" data-expand-url="/admin/clusters/{{ item.cluster_id }}/faces" data-title="{{ folder.folder_label }} &middot; Person #{{ item.number }}">
+        <div class="cluster-card" data-expand-url="/admin/clusters/{{ item.cluster_id }}/faces" data-title="{{ folder.folder_label }} &middot; Person {{ item.number }}">
           <div class="cluster-card-header">
-            <span class="cluster-id">Person #{{ item.number }}</span>
+            <span class="cluster-id">Person {{ item.number }}</span>
             <span class="hint">
               {{ item.face_count_in_folder }} here
               {%- if item.total_face_count > item.face_count_in_folder %} &middot; {{ item.total_face_count }} total{% endif %}
             </span>
           </div>
           <button type="button" class="cluster-thumb cluster-thumb-btn">
-            <img src="/admin/face/{{ item.representative.face_id }}/thumb" alt="Representative face for Person #{{ item.number }} in {{ folder.folder_label }}" loading="lazy">
+            <img src="/admin/face/{{ item.representative.face_id }}/thumb" alt="Representative face for Person {{ item.number }} in {{ folder.folder_label }}" loading="lazy">
             <span class="cluster-thumb-label">{{ item.representative.folder_label }}</span>
             {% if item.face_count_in_folder > 1 %}<span class="cluster-thumb-count">+{{ item.face_count_in_folder - 1 }} more</span>{% endif %}
           </button>
         </div>
         {% elif item.type == "unclustered" %}
-        <div class="cluster-card" data-expand-url="/admin/unclustered/{{ item.face_id }}/faces" data-title="{{ folder.folder_label }} &middot; Person #{{ item.number }}">
+        <div class="cluster-card" data-expand-url="/admin/unclustered/{{ item.face_id }}/faces" data-title="{{ folder.folder_label }} &middot; Person {{ item.number }}">
           <label class="group-select">
             <input type="checkbox" class="group-select-checkbox" value="{{ item.face_id }}">
-            Select to group
+            Select
           </label>
           <div class="cluster-card-header">
-            <span class="cluster-id">Person #{{ item.number }}</span>
-            <span class="hint">not yet matched</span>
+            <span class="cluster-id">Person {{ item.number }}</span>
+            <span class="hint">not matched yet</span>
           </div>
           <button type="button" class="cluster-thumb cluster-thumb-btn">
-            <img src="/admin/face/{{ item.face_id }}/thumb" alt="Unmatched face for Person #{{ item.number }} in {{ folder.folder_label }}" loading="lazy">
+            <img src="/admin/face/{{ item.face_id }}/thumb" alt="Unmatched face for Person {{ item.number }} in {{ folder.folder_label }}" loading="lazy">
             <span class="cluster-thumb-label">{{ item.folder_label }}</span>
           </button>
         </div>
@@ -89,13 +74,13 @@
         {% endfor %}
       </div>
       {% else %}
-        <p class="empty-state">No faces detected in this folder yet.</p>
+        <p class="empty-state">No faces found here yet.</p>
       {% endif %}
     </div>
     {% else %}
     <div class="panel">
       <p class="empty-state">
-        No clusters yet. Process a folder and run "Recluster all faces" from the admin page first.
+        Nobody here yet. People show up once you add a Google Drive folder.
       </p>
     </div>
     {% endfor %}
@@ -116,7 +101,7 @@
   </div>
 
   <script>
-    // Every real cluster, labeled with the same folder-scoped "Person #"
+    // Every real cluster, labeled with the same folder-scoped "Person "
     // shown on its card — kept in sync with the cards by being built from
     // the exact same per-folder numbering server-side (see admin_clusters).
     const CLUSTER_OPTIONS = {{ cluster_options_json | safe }};
@@ -148,7 +133,7 @@
 
       const removeOpt = document.createElement("option");
       removeOpt.value = "";
-      removeOpt.textContent = "Not yet matched (remove from cluster)";
+      removeOpt.textContent = "Not matched yet";
       select.appendChild(removeOpt);
 
       CLUSTER_OPTIONS.forEach((opt) => {

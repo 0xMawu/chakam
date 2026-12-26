@@ -120,6 +120,7 @@ def _load_faces(**scope) -> tuple[list, np.ndarray | None]:
 
 @dataclass
 class MatchedPhoto:
+    photo_id: int
     drive_file_id: str
     folder_label: str
     distance: float
@@ -168,6 +169,7 @@ def find_matching_photos_by_folder(selfie_embedding: np.ndarray, folder_id: int)
         if existing is None or dist_float < existing["distance"]:
             best_per_photo[photo_id] = {
                 "distance": dist_float,
+                "photo_id": photo_id,
                 "drive_file_id": row["drive_file_id"],
                 "folder_label": row["folder_label"],
             }
@@ -187,6 +189,7 @@ def find_matching_photos_by_folder(selfie_embedding: np.ndarray, folder_id: int)
 
     return [
         MatchedPhoto(
+            photo_id=item["photo_id"],
             drive_file_id=item["drive_file_id"],
             folder_label=item["folder_label"],
             distance=item["distance"],

@@ -1,49 +1,32 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ program.name }} — CHAKAM</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
-  <style>
-    .upload-progress { display: none; margin-top: 18px; }
-    .upload-progress.visible { display: block; }
-    .progress-bar-wrap { height: 8px; border-radius: 99px; background: var(--border, rgba(255,255,255,.12)); overflow: hidden; margin-bottom: 10px; }
-    .progress-bar-fill { height: 100%; border-radius: 99px; background: var(--primary, #fc75b4); width: 0%; transition: width .25s ease; }
-    .progress-label { font-size: 13px; color: var(--muted-foreground); display: flex; justify-content: space-between; gap: 12px; }
-    .progress-label strong { color: var(--foreground); }
-  </style>
+  {% set title = program.name %}
+  {% include "_head.html" %}
 </head>
 <body>
-  {% set nav_active = 'events' %}
-  {% include '_admin_nav.html' %}
+  {% set nav_active = "photos" %}
+  {% include "_admin_nav.html" %}
 
-  <main class="page page-form" style="max-width:48rem">
-
-    <a href="/admin/events" class="back-link">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
-      Back to Event Photos
-    </a>
-
-    {% include "_messages.html" %}
-
+  <main class="page page-form">
+    <a href="/admin/photos" class="back-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Your photos</a>
     <div class="page-head">
-      <span class="eyebrow">Event photos</span>
       <div class="title-row">
         <h1>{{ program.name }}</h1>
-        <span class="badge {{ program.status }}">{{ program.status | capitalize }}</span>
+        <span class="badge {{ program.status }}">{{ "Online" if program.status == "active" else "Offline" }}</span>
       </div>
+      <p class="lede">{{ (program.event_date or program.created_at) | nice_date }} · <span id="photo-count">{{ program.photo_count }} photo{{ "" if program.photo_count == 1 else "s" }}</span></p>
     </div>
 
-    <!-- Upload -->
-    <div class="panel">
-      <h2>Upload Photos</h2>
-      <p class="hint">Add the photos from this event. Chakam finds the faces in them afterwards, so you can leave this page once the upload is done.</p>
+    {% include "_messages.html" %}
+    {% if program.status != "active" %}
+    <div class="notice notice-privacy">This event is offline, so guests can't open it.
+      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle" class="form-actions"><button type="submit" class="btn btn-small">Put it online</button></form>
+    </div>
+    {% endif %}
 
+    <div class="panel">
+      <h2>{{ "Add more photos" if program.photo_count else "Add the photos" }}</h2>
       <form method="post" action="/admin/events/programs/{{ program.id }}/upload"
             enctype="multipart/form-data" id="upload-form">
 
@@ -51,19 +34,18 @@
           <div class="upload-icon">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
           </div>
-          <p>Click to select photos, or drag and drop here</p>
-          <small>Any photo format, including iPhone HEIC &middot; Up to {{ max_photo_mb }} MB each, {{ max_photos }} photos in all</small>
+          <p>Choose photos</p>
+          <small>Up to {{ max_photo_mb }} MB each, {{ "{:,}".format(max_photos) }} photos in all</small>
           <input type="file" id="photo-input" name="photos" multiple
                  accept="image/*,{{ photo_extensions }}"
                  onchange="handleFileSelect(this.files)">
         </div>
 
         <div class="notice error" id="upload-error" role="alert" hidden></div>
-        <div class="file-list" id="file-list"></div>
 
         <div class="upload-actions">
           <button type="button" class="btn" id="upload-btn" disabled onclick="startUpload()">Upload photos</button>
-          <span class="upload-limit-note" id="upload-note">No files selected</span>
+          <span class="upload-limit-note" id="upload-note"></span>
         </div>
 
         <!-- Progress bar (file transfer phase) -->
@@ -94,41 +76,18 @@
     {% set event_date = program.event_date or "" %}
     {% include "_event_details_form.html" %}
 
-    <!-- Overview -->
-    <div class="panel">
-      <h2>Overview</h2>
-      <div class="stat-row">
-        <div class="stat">
-          <span class="stat-value" id="photo-count">{{ program.photo_count }}</span>
-          <span class="stat-label">Photos uploaded</span>
-        </div>
-        <div class="stat">
-          <span class="stat-value">{{ program.status | capitalize }}</span>
-          <span class="stat-label">Status</span>
-        </div>
-        <div class="stat">
-          <span class="stat-value is-small">{{ (program.event_date or program.created_at) | nice_date }}</span>
-          <span class="stat-label">Took place</span>
-        </div>
-      </div>
-      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle"
-            {% if program.status == 'active' %}onsubmit="return window.confirm('Take this event offline? Guests will no longer be able to find it or their photos.')"{% endif %}>
-        {% if program.status == 'active' %}
-          <button type="submit" class="btn btn-danger">Set Inactive</button>
-        {% else %}
-          <button type="submit" class="btn btn-secondary">Set Active</button>
-        {% endif %}
+    <details class="panel">
+      <summary>{{ "Take offline or delete" if program.status == "active" else "Delete" }}</summary>
+      {% if program.status == "active" %}
+      <p class="hint">Offline hides this event from guests. You can put it back online later.</p>
+      <form method="post" action="/admin/events/programs/{{ program.id }}/toggle"><button type="submit" class="btn btn-secondary">Take offline</button></form>
+      {% endif %}
+      <p class="hint spaced">Deleting removes the event, its photos and face data for good.</p>
+      <form method="post" action="/admin/events/programs/{{ program.id }}/delete" onsubmit="return window.confirm('Delete this event and all its photos? This can\'t be undone.')">
+        <button type="submit" class="btn btn-danger">Delete event</button>
       </form>
-      <form method="post" action="/admin/events/programs/{{ program.id }}/delete"
-            style="margin-top:10px"
-            onsubmit="return window.confirm('Delete this program? All photos and faces will be removed permanently.')">
-        <button type="submit" class="btn btn-danger">Delete program</button>
-      </form>
-    </div>
-
+    </details>
   </main>
-
-  {% include "_site_footer.html" %}
 
   <script>
     var MAX_BYTES = {{ max_photo_mb }} * 1024 * 1024;
@@ -136,35 +95,22 @@
     var EVENT_URL = '/admin/events/programs/{{ program.id }}';
     var chosen = [];
     var uploading = false;
+    var photoCount = {{ program.photo_count }};
+
+    function showCount(n) {
+      photoCount = n;
+      byId('photo-count').textContent = plural(n, 'photo');
+    }
 
     function byId(id) { return document.getElementById(id); }
     function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
-    function formatBytes(b) {
-      if (b < 1024 * 1024) return Math.max(1, Math.round(b / 1024)) + ' KB';
-      return (b / (1024 * 1024)).toFixed(1) + ' MB';
-    }
-
     function handleFileSelect(files) {
-      var list = byId('file-list');
       var all = Array.from(files || []);
       chosen = all.filter(function (f) { return f.size <= MAX_BYTES; });
-      list.textContent = '';
-      all.forEach(function (f) {
-        var item = document.createElement('div');
-        item.className = 'file-list-item';
-        [['file-name', f.name], ['file-size', formatBytes(f.size) + (f.size > MAX_BYTES ? ', too big' : '')]].forEach(function (part) {
-          var span = document.createElement('span');
-          span.className = part[0];
-          span.textContent = part[1];
-          item.appendChild(span);
-        });
-        list.appendChild(item);
-      });
-      list.classList.toggle('visible', all.length > 0);
       byId('upload-btn').disabled = chosen.length === 0;
       var tooBig = all.length - chosen.length;
-      byId('upload-note').textContent = !all.length ? 'No files selected'
+      byId('upload-note').textContent = !all.length ? ''
         : plural(chosen.length, 'photo') + ' ready' + (tooBig ? ', ' + tooBig + ' too big and left out' : '');
     }
 
@@ -208,7 +154,7 @@
           accepted += reply.accepted;
           problems = problems.concat(reply.errors || []);
           show(sent);
-          byId('photo-count').textContent = Number(byId('photo-count').textContent) + reply.accepted;
+          showCount(photoCount + reply.accepted);
           watchFaces();
         }
       } catch (e) {
@@ -266,7 +212,7 @@
       handleFileSelect(e.dataTransfer.files);
     });
   </script>
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
+
+  {% include "_foot.html" %}
 </body>
 </html>

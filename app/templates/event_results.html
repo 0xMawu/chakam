@@ -1,69 +1,49 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Your photos — {{ program.name }} · CHAKAM</title>
-      <link rel="icon" type="image/png" href="../static/favicon.svg">
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
-{% include "_brand_head.html" %}
+  {% set title = "Your photos" %}
+  {% include "_head.html" %}
+  {% include "_brand_head.html" %}
 </head>
 <body>
-  <div class="bg-slideshow" aria-hidden="true"></div>
-  <div class="bg-slideshow-overlay" aria-hidden="true"></div>
-  {% set nav_active = 'find' %}
-  {% include '_guest_nav.html' %}
+  {% set nav_active = "find" %}
+  {% include "_guest_nav.html" %}
 
   <main class="page page-wide">
+    {% if photo_tokens %}
     <div class="page-head">
       {% include "_brand_logo.html" %}
-      <span class="eyebrow">{{ program.name }}</span>
-      {% if photo_tokens %}
-        <h1>We found {{ photo_tokens | length }} photo{% if photo_tokens | length != 1 %}s{% endif %} of you</h1>
-      {% else %}
-        <h1>No matches yet</h1>
-        <p class="lede">We didn't find any photos of you at <strong>{{ program.name }}</strong> yet.</p>
-      {% endif %}
+      <h1>We found {{ photo_tokens | length }} photo{{ "" if photo_tokens | length == 1 else "s" }} of you</h1>
+      <p class="lede">{{ event_label }}</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-large" onclick="downloadAll(this)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span data-save-label="Save all to Photos">Download all</span></button>
+      </div>
     </div>
-
-    {% if photo_tokens %}
-      <div class="results-bar">
-        <span>{{ photo_tokens | length }} photo{% if photo_tokens | length != 1 %}s{% endif %}</span>
-        {% if photo_tokens %}
-          <button type="button" class="btn" onclick="downloadAll(this)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg> <span class="btn-label" data-save-label="Save all to Photos">Download all</span></button>
-        {% endif %}
-      </div>
-      <div class="notice notice-error" id="expiredNotice" hidden>These photo links have expired. <a href="/events/{{ program.id }}/find">Take a new selfie</a> to get them again.</div>
-      {% if photo_tokens %}<button type="button" class="link-button zip-button" onclick="downloadZip()">Download as one ZIP file</button>{% endif %}
-      <div class="photo-grid" id="photoGrid">
-        {% for token in photo_tokens %}
-          <button type="button" class="photo-item" data-src="/find/photo/{{ token }}" aria-label="Open photo {{ loop.index }}">
-            <img alt="Your photo {{ loop.index }}">
-          </button>
-        {% endfor %}
-      </div>
+    <div class="notice error" id="expiredNotice" hidden>These photo links have expired. <a href="{{ find_url }}">Take a new selfie</a> to get them again.</div>
+    <div class="photo-grid" id="photoGrid">
+      {% for token in photo_tokens %}
+      <button type="button" class="photo-item" data-src="/find/photo/{{ token }}" aria-label="Open photo {{ loop.index }}">
+        <img alt="Your photo {{ loop.index }}">
+      </button>
+      {% endfor %}
+    </div>
+    <p class="after-photos">
+      <button type="button" class="link-button zip-button" onclick="downloadZip()">Download as one ZIP file</button>
+      <a class="back-link" href="{{ back_url }}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Choose another event</a>
+    </p>
     {% else %}
-      <div class="card empty-card">
-        <span class="icon-tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m13.5 8.5-5 5M8.5 8.5l5 5"/><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span>
-        <h2>We couldn't find you</h2>
-        <p>Try a selfie in brighter light, or check another event.</p>
-        <div class="hero-actions">
-          <a class="btn" href="/events/{{ program.id }}/find"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg> Try again</a>
-          <a class="btn btn-ghost" href="{{ back_url }}">Choose another event</a>
-        </div>
+    <div class="card empty-card">
+      <h2>No photos to show</h2>
+      <p>Take a selfie to find your photos from {{ event_label }}.</p>
+      <div class="hero-actions">
+        <a class="btn" href="{{ find_url }}">Take a selfie</a>
+        <a class="btn btn-ghost" href="{{ back_url }}">Choose another event</a>
       </div>
-    {% endif %}
-
-    {% if photo_tokens %}
-      <a class="back-link is-after" href="{{ back_url }}"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Choose another event</a>
+    </div>
     {% endif %}
   </main>
 
+  {% if photo_tokens %}
   <!-- Lightbox -->
   <div class="photo-lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer" hidden>
     <div class="photo-lightbox-bg" onclick="closeLightbox()"></div>
@@ -79,18 +59,14 @@
     </div>
   </div>
 
-  {% include "_site_footer.html" %}
   <script src="/static/remove-photo.js"></script>
   <script src="/static/photo-loader.js"></script>
   <script src="/static/save-photos.js"></script>
-  <script src="/static/background-slideshow.js"></script>
-  <script>initBackgroundSlideshow('inside');</script>
-
   <script>
     var linksExpireAt = Date.now() + {{ link_lifetime }} * 1000;
     var photoSrcs = [];
     var currentIndex = -1;
-    var folderPrefix = {{ program.name | tojson }}.trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '_') || 'photo';
+    var folderPrefix = {{ event_name | tojson }}.trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '_') || 'photo';
 
     document.querySelectorAll('.photo-item').forEach(function (btn, i) {
       photoSrcs.push(btn.getAttribute('data-src'));
@@ -173,7 +149,8 @@
       form.remove();
     }
   </script>
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
+  {% endif %}
+
+  {% include "_foot.html" %}
 </body>
 </html>

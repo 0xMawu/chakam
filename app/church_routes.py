@@ -109,7 +109,7 @@ async def add_church(request: Request):
         success=f"{values['name']} is set as your church."
         + ("" if is_owner else " You can add photos and share links now. Guests will find it in the public list once it's approved."),
     )
-    return web.go("/admin/track" if first else f"/admin/my-church#church-{church_id}")
+    return web.go("/admin/photos" if first else f"/admin/my-church#church-{church_id}")
 
 
 @router.post("/admin/my-church/{church_id}/join")
@@ -336,7 +336,7 @@ def change_automatic_updates(request: Request, action: str):
     web.flash(request, success={
         "on": "Automatic updates are on.",
         "off": "Automatic updates are off. Photos already added stay where they are.",
-        "check": "Checking your folder now. New services show up under Church photos.",
+        "check": "Checking your folder now. New services show up under Your photos.",
     }[action])
     return web.go("/admin/updates")
 

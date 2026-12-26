@@ -1,23 +1,13 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Find My Photos — CHAKAM</title>
-      <link rel="icon" type="image/png" href="../static/favicon.svg">
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
-{% include "_brand_head.html" %}
+  {% set title = "Find my photos" %}
+  {% include "_head.html" %}
+  {% include "_brand_head.html" %}
 </head>
 <body>
-  <div class="bg-slideshow" aria-hidden="true"></div>
-  <div class="bg-slideshow-overlay" aria-hidden="true"></div>
-  {% set nav_active = 'find' %}
-  {% include '_guest_nav.html' %}
+  {% set nav_active = "find" %}
+  {% include "_guest_nav.html" %}
 
   <main class="page">
     <a href="{{ back_url }}" class="back-link">
@@ -26,439 +16,119 @@
     </a>
     <section class="page-head is-centered">
       {% include "_brand_logo.html" %}
-      {% if program_name %}
-      <span class="eyebrow">{{ program_name }}</span>
-      {% else %}
-      <span class="eyebrow">Your moments are waiting</span>
-      {% endif %}
-      <h1>Find the photos you're&nbsp;in.</h1>
-      <p class="lede">Take a quick selfie and we'll privately match your face with photos from {{ "this event" if program_id else "this service" }}.</p>
+      <h1>Find your photos</h1>
+      <p class="lede">{{ event_label }}</p>
     </section>
 
-    <div id="cameraSection">
-      {% if folder_label %}
-      <p class="eyebrow" style="text-align:center;margin-bottom:1rem;">{{ folder_label }}</p>
-      {% endif %}
-
     <div class="card camera-card">
-      <div class="camera-screen" id="cameraScreen">
-
-        <!-- Slideshow slides (behind everything) -->
-        <div class="camera-slide is-active" style="background-image:url('/static/images/IMG_0227.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_0279.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_2112.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_2198.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_5013.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_5728.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_5744.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_6992.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_9571.jpg')"></div>
-        <div class="camera-slide" style="background-image:url('/static/images/IMG_9575.jpg')"></div>
-
-        <div class="camera-glow"></div>
-
-        <!-- Live camera video -->
+      <div class="camera-screen">
         <video id="cameraVideo" autoplay playsinline muted></video>
         <canvas id="captureCanvas" hidden></canvas>
 
-        <!-- Idle / requesting overlay -->
         <div class="camera-overlay" id="overlayIdle">
-          <span class="face-guide"><span class="face-guide-dot"></span></span>
-          <strong>You're in control</strong>
-          <p>Your selfie is only used to find your photos and is never saved.</p>
+          <span class="face-guide"></span>
+          <strong>Take a selfie</strong>
+          <p>Just you, in good light.</p>
         </div>
-
-        <!-- Requesting overlay -->
-        <div class="camera-overlay hidden" id="overlayRequesting">
+        <div class="camera-overlay hidden" id="overlayBusy" role="status">
           <span class="camera-loader"></span>
-          <strong style="margin-top:25px">Opening your camera…</strong>
+          <strong id="busyText"></strong>
         </div>
-
-        <!-- Live tip -->
-        <div class="camera-tip" id="cameraTip">
-          <span class="camera-tip-dot"></span>
-          Perfect — look toward the camera
-        </div>
-
-        <!-- Corner brackets -->
-        <span class="corner corner-a"></span>
-        <span class="corner corner-b"></span>
-        <span class="corner corner-c"></span>
-        <span class="corner corner-d"></span>
       </div>
 
       <div class="camera-actions">
-        <button class="primary-button" id="primaryBtn" onclick="handlePrimaryBtn()">
-          <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
-            <path d="M4 7.5h3l1.4-2h7.2l1.4 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/>
-            <circle cx="12" cy="13" r="3.5" stroke="currentColor" stroke-width="1.7"/>
-          </svg>
-          Start camera
-        </button>
-        <p class="privacy-note">
-          <span class="secure-dot"></span>
-          Private, secure, and deleted after matching.
-          <a href="/privacy#how-face-matching-works">How it works</a>
-        </p>
+        <div id="notice" class="notice" role="alert" hidden></div>
+        <button type="button" class="btn btn-block btn-large" id="primaryBtn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg> <span id="primaryLabel">Start camera</span></button>
+        <p class="privacy-note">Your selfie is never saved. <a href="/privacy#how-face-matching-works">How it works</a></p>
       </div>
     </div>
-
-    <!-- Notices -->
-    <div id="noticeError" class="notice notice-error" hidden></div>
-    <div id="noticeResult" class="notice notice-success" hidden></div>
-
-    <!-- How it works -->
-    <ol class="how-it-works" aria-label="How it works">
-      <li><span class="step">01</span><p>Take a clear selfie in good light.</p></li>
-      <li><span class="step">02</span><p>We look only through {{ "photos from this event" if program_id else "approved church photos" }}.</p></li>
-      <li><span class="step">03</span><p>Save the moments you love.</p></li>
-    </ol>
-    </div><!-- /cameraSection -->
   </main>
 
-  <div class="photo-lightbox" id="photoLightbox" hidden>
-    <div class="photo-lightbox-bg" onclick="closeLightbox()"></div>
-    <div class="photo-lightbox-inner">
-      <button class="photo-lightbox-close" onclick="closeLightbox()" aria-label="Close">&times;</button>
-      <img id="lightboxImg" src="" alt="Your photo">
-      <div class="photo-lightbox-actions">
-        <a id="lightboxLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-small">Open in Drive</a>
-        <a id="lightboxDownload" href="#" class="btn btn-small" download data-save-label="Save to Photos">Download</a>
-        <button type="button" id="lightboxRemove" class="btn btn-small btn-secondary">Remove this photo</button>
-      </div>
-    </div>
-  </div>
-
-  <script src="/static/remove-photo.js"></script>
-  <script src="/static/photo-loader.js"></script>
-  <script src="/static/save-photos.js"></script>
   <script>
-    // ── Slideshow ──
-    (function () {
-      const slides = document.querySelectorAll('.camera-slide');
-      let current = 0;
-      let timer = setInterval(next, 3500);
+    var CAPTURE_URL = {{ capture_url | tojson }};
+    var FOLDER_ID = {{ folder_id | default(none) | tojson }};
+    var stream = null;
+    var state = 'idle';  // idle, busy or live
 
-      function next() {
-        slides[current].classList.remove('is-active');
-        current = (current + 1) % slides.length;
-        slides[current].classList.add('is-active');
-      }
+    function byId(id) { return document.getElementById(id); }
+    var video = byId('cameraVideo'), canvas = byId('captureCanvas'), button = byId('primaryBtn');
 
-      window._stopSlideshow = function() {
-        clearInterval(timer);
-        slides.forEach(s => s.style.opacity = '0');
-      };
-      window._startSlideshow = function() {
-        slides.forEach(s => { s.style.opacity = ''; s.classList.remove('is-active'); });
-        current = 0;
-        slides[0].classList.add('is-active');
-        timer = setInterval(next, 3500);
-      };
-    })();
-
-    // ── Camera + capture logic ──
-    var _state = 'idle'; // idle | requesting | live | captured
-    var _stream = null;
-    var PROGRAM_ID = {{ program_id if program_id else 'null' }};
-    var FOLDER_ID = {{ folder_id if folder_id else 'null' }};
-    var LINK_LIFETIME_MS = {{ link_lifetime | default(7200) }} * 1000;
-    var _linksExpireAt = 0;
-
-    var video = document.getElementById('cameraVideo');
-    var canvas = document.getElementById('captureCanvas');
-    var primaryBtn = document.getElementById('primaryBtn');
-    var overlayIdle = document.getElementById('overlayIdle');
-    var overlayRequesting = document.getElementById('overlayRequesting');
-    var cameraTip = document.getElementById('cameraTip');
-    var noticeError = document.getElementById('noticeError');
-    var noticeResult = document.getElementById('noticeResult');
-
-    function setState(s) {
-      _state = s;
-      overlayIdle.classList.toggle('hidden', s !== 'idle');
-      overlayRequesting.classList.toggle('hidden', s !== 'requesting');
-      cameraTip.classList.toggle('visible', s === 'live');
-      video.classList.toggle('live', s === 'live' || s === 'captured');
-
-      if (s === 'idle') {
-        primaryBtn.disabled = false;
-        primaryBtn.innerHTML = cameraIconHTML() + ' Start camera';
-        window._startSlideshow && _startSlideshow();
-      } else if (s === 'requesting') {
-        primaryBtn.disabled = true;
-        primaryBtn.innerHTML = 'Opening camera…';
-        window._stopSlideshow && _stopSlideshow();
-      } else if (s === 'live') {
-        primaryBtn.disabled = false;
-        primaryBtn.innerHTML = cameraIconHTML() + ' Find my photos';
-      } else if (s === 'captured') {
-        primaryBtn.disabled = false;
-        primaryBtn.innerHTML = cameraIconHTML() + ' Try again';
-        stopStream();
-      }
+    function setState(next, text) {
+      state = next;
+      byId('overlayIdle').classList.toggle('hidden', next !== 'idle');
+      byId('overlayBusy').classList.toggle('hidden', next !== 'busy');
+      video.classList.toggle('live', next !== 'idle');
+      button.disabled = next === 'busy';
+      byId('primaryLabel').textContent = text;
+      byId('busyText').textContent = next === 'busy' ? text : '';
     }
 
-    function cameraIconHTML() {
-      return '<svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18"><path d="M4 7.5h3l1.4-2h7.2l1.4 2h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/><circle cx="12" cy="13" r="3.5" stroke="currentColor" stroke-width="1.7"/></svg>';
+    function say(message, isError) {
+      var notice = byId('notice');
+      notice.className = 'notice ' + (isError ? 'error' : 'notice-privacy');
+      notice.textContent = message;
+      notice.hidden = !message;
     }
 
-    function showError(msg) {
-      noticeError.textContent = msg;
-      noticeError.hidden = false;
-      noticeResult.hidden = true;
-    }
-
-    // Good news is green; "no match" or "try again" gets a neutral box.
-    function showMessage(msg) {
-      noticeResult.className = 'notice notice-privacy';
-      noticeResult.textContent = msg;
-      noticeResult.hidden = false;
-    }
-
-    function clearNotices() {
-      noticeError.hidden = true;
-      noticeResult.hidden = true;
-      noticeResult.innerHTML = '';
-    }
-
-    function stopStream() {
-      if (_stream) {
-        _stream.getTracks().forEach(t => t.stop());
-        _stream = null;
-      }
+    function stopCamera() {
+      if (stream) stream.getTracks().forEach(function (track) { track.stop(); });
+      stream = null;
     }
 
     async function startCamera() {
-      clearNotices();
-      setState('requesting');
+      say('');
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showError('Your browser doesn’t support camera access.');
-        setState('idle');
+        say('This browser can’t open the camera. Open this page in Safari or Chrome instead.', true);
         return;
       }
+      setState('busy', 'Opening your camera…');
       try {
-        _stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
-        video.srcObject = _stream;
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        video.srcObject = stream;
         await video.play();
-        setState('live');
-      } catch(err) {
-        if (err.name === 'NotAllowedError') showError('Camera access was denied. Please allow camera access to find your photos.');
-        else if (err.name === 'NotFoundError') showError('No camera found on this device.');
-        else showError('Couldn’t start the camera. Please try again.');
-        setState('idle');
+        setState('live', 'Find my photos');
+      } catch (err) {
+        stopCamera();
+        if (err.name === 'NotAllowedError') say('Chakam needs your camera. Allow it in your browser’s settings, then reload this page. If you came from WhatsApp or Instagram, open the link in Safari or Chrome.', true);
+        else if (err.name === 'NotFoundError') say('No camera was found on this device.', true);
+        else say('The camera didn’t start. Close other apps that use it, then try again.', true);
+        setState('idle', 'Try again');
       }
     }
 
-    async function captureAndFind() {
-      clearNotices();
-      if (!video.videoWidth) { showError('Camera isn’t ready yet — give it a moment.'); return; }
-
+    async function findPhotos() {
+      if (!video.videoWidth) { say('The camera isn’t ready yet. Give it a moment.'); return; }
+      say('');
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
       canvas.getContext('2d').drawImage(video, 0, 0);
-      var dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-
-      setState('captured');
-      primaryBtn.disabled = true;
-      primaryBtn.innerHTML = 'Looking…';
-
+      video.pause();
+      setState('busy', 'Looking for your photos…');
       try {
-        var CAPTURE_URL = "{{ capture_url if capture_url else '/find/capture' }}";
-        var resp = await fetch(CAPTURE_URL, {
+        var response = await fetch(CAPTURE_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ image: dataUrl, folder_id: FOLDER_ID })
+          body: JSON.stringify({ image: canvas.toDataURL('image/jpeg', 0.9), folder_id: FOLDER_ID })
         });
-        var payload = await resp.json();
-
-        if (!resp.ok) {
-          showError(payload.error || payload.message || 'Something went wrong. Please try again.');
-        } else if (payload.status === 'match' && Array.isArray(payload.photos)) {
-          if (PROGRAM_ID !== null) {
-            // Event mode: session was written server-side; redirect to results page.
-            window.location.href = '/events/' + PROGRAM_ID + '/results';
-          } else {
-            renderMatches(payload.message, payload.photos);
-          }
-        } else {
-          showMessage(payload.message || 'No matching photos found yet.');
-        }
-      } catch(e) {
-        showError('Couldn’t reach the server. Check your connection and try again.');
-      } finally {
-        primaryBtn.disabled = false;
-        primaryBtn.innerHTML = cameraIconHTML() + ' Try again';
+        var reply = await response.json();
+        if (reply.status === 'match') { window.location.href = reply.results_url; return; }
+        say(reply.error || reply.message || 'Something went wrong. Please try again.', !response.ok);
+      } catch (e) {
+        say('Couldn’t reach Chakam. Check your connection and try again.', true);
       }
+      stopCamera();
+      setState('idle', 'Try again');
     }
 
-    function renderMatches(message, photos) {
-      _linksExpireAt = Date.now() + LINK_LIFETIME_MS;
-      noticeResult.className = 'notice notice-success';
-      noticeResult.innerHTML = '';
-      var p = document.createElement('p');
-      p.style.margin = '0 0 4px';
-      p.textContent = message || ('Found ' + photos.length + ' photo(s) of you!');
-      noticeResult.appendChild(p);
-
-      var grid = document.createElement('div');
-      grid.className = 'gallery-grid';
-      // Collect the signed photo tokens so we can build a download token.
-      var photoTokens = [];
-      // Build a sanitised folder prefix for filenames (e.g. "Sunday Service Jan 12" → "Sunday_Service_Jan_12").
-      // All photos in one match result share the same folder_label; fall back to "photo" if absent.
-      var folderPrefix = (photos[0] && photos[0].folder_label)
-        ? photos[0].folder_label.trim().replace(/[^\w\s-]/g, '').replace(/\s+/g, '_')
-        : 'photo';
-      _folderPrefix = folderPrefix;
-      photos.forEach(function(photo, photoIdx) {
-        // thumb_url is "/find/photo/{token}" — extract the token portion.
-        var tok = photo.thumb_url.replace(/^\/find\/photo\//, '');
-        if (tok) photoTokens.push(tok);
-
-        var a = document.createElement('a');
-        a.className = 'gallery-item';
-        a.href = '#';
-        a.setAttribute('data-thumb', photo.thumb_url);
-        a.setAttribute('data-drive', photo.drive_view_url);
-        a.onclick = (function(t,d,idx){ return function(e){ e.preventDefault(); openLightbox(t,d,idx); }; })(photo.thumb_url, photo.drive_view_url, photoIdx);
-        var img = document.createElement('img');
-        img.alt = photo.folder_label || 'Matched photo';
-        a.appendChild(img);
-        photoLoader.add(img, photo.thumb_url, a);
-        if (photo.folder_label) {
-          var cap = document.createElement('span');
-          cap.className = 'gallery-caption';
-          cap.textContent = photo.folder_label;
-          a.appendChild(cap);
-        }
-        grid.appendChild(a);
-      });
-      noticeResult.appendChild(grid);
-
-      // "Download all" button — only shown when there are photos to download.
-      if (photoTokens.length > 0) {
-        var dlBtn = document.createElement('button');
-        dlBtn.className = 'primary-button';
-        dlBtn.style.cssText = 'margin-top:14px;width:100%;';
-        dlBtn.innerHTML = '<svg aria-hidden="true" fill="none" height="16" viewBox="0 0 24 24" width="16"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg> ' + (photoSaver.toPhotos ? 'Save all to Photos' : 'Download all');
-        dlBtn.onclick = function() { downloadAll(photoTokens, folderPrefix, dlBtn); };
-        noticeResult.appendChild(dlBtn);
-        var zipBtn = document.createElement('button');
-        zipBtn.type = 'button';
-        zipBtn.className = 'link-button zip-button';
-        zipBtn.textContent = 'Download as one ZIP file';
-        zipBtn.onclick = function() { downloadZip(photoTokens, folderPrefix); };
-        noticeResult.appendChild(zipBtn);
-      }
-
-      // Individual download link for each photo in the lightbox
-      photos.forEach(function(photo, idx) {
-        var tok = photo.thumb_url.replace(/^\/find\/photo\//, '');
-        if (tok) {
-          var items = grid.querySelectorAll('.gallery-item');
-          if (items[idx]) {
-            var dlLink = document.createElement('a');
-            dlLink.className = 'gallery-download';
-            var fname = folderPrefix + '_' + (idx + 1) + '.jpg';
-            dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
-            dlLink.download = fname;
-            dlLink.onclick = function(e) { e.stopPropagation(); if (linksExpired()) e.preventDefault(); else photoSaver.saveOne(e, this); };
-            dlLink.setAttribute('aria-label', 'Download photo ' + (idx + 1));
-            dlLink.innerHTML = '<svg aria-hidden="true" fill="none" height="14" viewBox="0 0 24 24" width="14"><path d="M12 3v13m0 0-4-4m4 4 4-4M4 20h16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7"/></svg>';
-            items[idx].appendChild(dlLink);
-          }
-        }
-      });
-
-      noticeResult.hidden = false;
-    }
-
-    // Photo links stop working after a while; say so instead of failing.
-    function linksExpired() {
-      if (Date.now() < _linksExpireAt) return false;
-      closeLightbox();
-      showError('These photo links have expired. Tap “Try again” to take a new selfie.');
-      noticeError.scrollIntoView({ block: 'center' });
-      return true;
-    }
-
-    // Separate photos. On an iPhone they go to the Photos app.
-    function downloadAll(photoTokens, folderPrefix, button) {
-      if (linksExpired()) return;
-      if (photoSaver.saveAll(photoTokens.map(function (tok, i) {
-        return { href: '/find/photo/' + tok + '?download=1', name: folderPrefix + '_' + (i + 1) + '.jpg' };
-      }), button)) return;
-      downloadZip(photoTokens, folderPrefix);
-    }
-
-    // One ZIP, sent as a form because the token list is too long for a link.
-    function downloadZip(photoTokens, folderPrefix) {
-      if (linksExpired()) return;
-      var form = document.createElement('form');
-      form.method = 'post';
-      form.action = '/find/download.zip';
-      [['photo_tokens', photoTokens.join(' ')], ['label', folderPrefix.replace(/_/g, ' ')]].forEach(function(pair) {
-        var input = document.createElement('input');
-        input.type = 'hidden';
-        input.name = pair[0];
-        input.value = pair[1];
-        form.appendChild(input);
-      });
-      document.body.appendChild(form);
-      form.submit();
-      form.remove();
-    }
-
-    function handlePrimaryBtn() {
-      if (_state === 'idle') startCamera();
-      else if (_state === 'live') captureAndFind();
-      else if (_state === 'captured') { setState('idle'); }
-    }
-
-
-    // folderPrefix is set by renderMatches and reused by openLightbox.
-    var _folderPrefix = 'photo';
-    var _openThumb = '';
-
-    function openLightbox(thumbUrl, driveUrl, idx) {
-      if (linksExpired()) return;
-      var lb = document.getElementById('photoLightbox');
-      var img = document.getElementById('lightboxImg');
-      var link = document.getElementById('lightboxLink');
-      var dlLink = document.getElementById('lightboxDownload');
-      _openThumb = thumbUrl;
-      photoLoader.show(img, thumbUrl + '?size=large');
-      link.href = driveUrl || '#';
-      var tok = thumbUrl.replace(/^\/find\/photo\//, '');
-      if (dlLink && tok) {
-        var fname = _folderPrefix + '_' + ((idx !== undefined ? idx : 0) + 1) + '.jpg';
-        dlLink.href = '/find/photo/' + tok + '?download=1&filename=' + encodeURIComponent(fname);
-        dlLink.download = fname;
-      }
-      lb.hidden = false;
-      document.body.style.overflow = 'hidden';
-    }
-    document.getElementById('lightboxRemove').addEventListener('click', function () {
-      if (linksExpired()) return;
-      var thumb = _openThumb;
-      askToRemovePhoto(thumb, this, function () {
-        var tile = document.querySelector('.gallery-item[data-thumb="' + thumb + '"]');
-        if (tile) tile.remove();
-        closeLightbox();
-      });
+    button.addEventListener('click', function () {
+      if (state === 'idle') startCamera();
+      else if (state === 'live') findPhotos();
     });
-    function closeLightbox() {
-      document.getElementById('photoLightbox').hidden = true;
-      document.body.style.overflow = '';
-    }
-    document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeLightbox(); });
-    document.getElementById('lightboxDownload').addEventListener('click', function(e){ if (linksExpired()) e.preventDefault(); else photoSaver.saveOne(e, this); });
-    window.addEventListener('pagehide', stopStream);
+    window.addEventListener('pagehide', stopCamera);
+    // Coming back from the results page starts afresh.
+    window.addEventListener('pageshow', function (e) { if (e.persisted) setState('idle', 'Start camera'); });
   </script>
 
-  {% include "_site_footer.html" %}
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
+  {% include "_foot.html" %}
 </body>
 </html>

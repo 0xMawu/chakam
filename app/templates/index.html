@@ -1,33 +1,22 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CHAKAM — Find yourself in every photo</title>
-      <link rel="icon" type="image/png" href="../static/favicon.svg">
-
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+  {% set title = "Find yourself in every photo" %}
+  {% include "_head.html" %}
 </head>
 <body>
-  <div class="bg-slideshow" aria-hidden="true"></div>
-  <div class="bg-slideshow-overlay" aria-hidden="true"></div>
-  {% set nav_active = 'home' %}
-  {% include '_guest_nav.html' %}
+  {% set nav_active = "home" %}
+  {% include "_guest_nav.html" %}
 
   <main class="page page-wide">
     <section class="hero">
       <div>
-        <span class="pill-tag"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></svg> One selfie. Every photo.</span>
-        <h1>Find yourself in <em class="text-accent">every</em> moment.</h1>
-        <p class="lede">From Sunday service to the wedding reception, CHAKAM finds the photos you're in. You don't have to scroll through hundreds of pictures.</p>
+        <h1>Find yourself in <em class="text-accent">every</em> photo.</h1>
+        <p class="lede">Take one selfie and Chakam finds the photos you're in, from Sunday service to the wedding reception.</p>
         <div class="hero-actions">
-          <a href="/find" class="btn">Find my photos</a>
-          <a href="/admin/login" class="btn btn-ghost">Add your church</a>
+          <a href="/find" class="btn btn-large">Find my photos</a>
         </div>
+        <p class="quiet-link">Took the photos? <a href="/admin/login">Share them with your church</a></p>
       </div>
       <div class="collage" aria-hidden="true">
         <img class="c1" src="/static/images/IMG_5013.jpg" alt="">
@@ -35,31 +24,8 @@
         <img class="c3" src="/static/images/IMG_0227.jpg" alt="">
       </div>
     </section>
-
-    <section class="landing-cards">
-      <a class="link-card" href="/find">
-        <span class="icon-tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 7 4 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9l4-2M14 22v-4a2 2 0 0 0-4 0v4M18 22V5l-6-3-6 3v17M12 7v5M10 9h4"/></svg></span>
-        <span class="link-card-body">
-          <span class="link-card-title">Were you there?</span>
-          <span class="link-card-text">Search by church or by event, then take a selfie to find your photos.</span>
-        </span>
-        <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg>
-      </a>
-      <a class="link-card" href="/admin/login">
-        <span class="icon-tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></svg></span>
-        <span class="link-card-body">
-          <span class="link-card-title">Took the photos?</span>
-          <span class="link-card-text">Add your church, upload an event and share one link with everybody.</span>
-        </span>
-        <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10M7 17 17 7"/></svg>
-      </a>
-    </section>
   </main>
 
-  {% include "_site_footer.html" %}
-  <script src="/static/background-slideshow.js"></script>
-  <script>initBackgroundSlideshow('neutral');</script>
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
+  {% include "_foot.html" %}
 </body>
 </html>

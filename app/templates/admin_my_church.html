@@ -10,9 +10,8 @@
 
   <main class="page page-form" style="max-width:48rem">
     <div class="page-head">
-      <span class="eyebrow">{{ "My church" if churches else "First step" }}</span>
-      <h1>{{ "Your church" if churches else "Which church do you attend?" }}</h1>
-      {% if not churches %}<p class="lede">Set your church before adding any photos. It keeps each church's events together, so guests can find theirs.</p>{% endif %}
+      <h1>{{ "My church" if churches else "Which church do you attend?" }}</h1>
+      {% if not churches %}<p class="lede">Guests use this to find your photos.</p>{% endif %}
     </div>
 
     {% include "_messages.html" %}

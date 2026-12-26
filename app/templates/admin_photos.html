@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Your photos" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "photos" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page">
+    {% set nav = admin_nav(request) %}
+    <div class="page-head is-row">
+      <h1>Your photos</h1>
+      {% if photos %}<a href="/admin/add" class="btn"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg> Add photos</a>{% endif %}
+    </div>
+
+    {% include "_plan_reminder.html" %}
+    {% include "_messages.html" %}
+    {% if nav.removals %}
+    <div class="notice notice-privacy">{{ "A guest has" if nav.removals == 1 else "Guests have" }} asked you to remove {{ "a photo" if nav.removals == 1 else nav.removals ~ " photos" }}. <a href="/admin/removals">Take a look</a></div>
+    {% endif %}
+
+    {% if photos %}
+    <ul class="stack stack-sm">
+      {% for p in photos %}
+      <li>
+        <a class="link-card row-card" href="{{ p.url }}">
+          <span class="link-card-body">
+            <span class="row-date">{{ p.date }}</span>
+            <span class="row-title">{{ p.title }}</span>
+            <span class="link-card-text">{{ p.church ~ " · " if p.church }}{{ "{:,}".format(p.count) }} photo{{ "" if p.count == 1 else "s" }}</span>
+          </span>
+          <span class="badge {{ p.kind }}">{{ p.state }}</span>
+          <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="card empty-card">
+      <h2>No photos yet</h2>
+      <p>Add photos from a service or event, then share one link with everyone who was there.</p>
+      <div class="hero-actions"><a class="btn" href="/admin/add">Add photos</a></div>
+    </div>
+    {% endif %}
+  </main>
+
+  {% include "_foot.html" %}
+</body>
+</html>

@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app import auth, churches, database, object_storage, plans
-from app.labels import format_timestamp_date
+from app.labels import activity_label, format_timestamp_date
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,7 @@ SESSION_SECRET = os.environ.get("SESSION_SECRET", "dev-only-insecure-secret")
 
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 templates.env.filters["nice_date"] = format_timestamp_date
+templates.env.filters["activity"] = activity_label
 templates.env.filters["place"] = churches.place_label
 
 

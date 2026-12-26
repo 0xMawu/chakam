@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  {% set title = "Add photos" %}
+  {% include "_head.html" %}
+</head>
+<body>
+  {% set nav_active = "add" %}
+  {% include "_admin_nav.html" %}
+
+  <main class="page page-form">
+    <a href="/admin/photos" class="back-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Your photos</a>
+    <div class="page-head"><h1>Add photos</h1></div>
+
+    {% include "_plan_reminder.html" %}
+    {% include "_messages.html" %}
+
+    <form method="post" action="/admin/add" class="panel" id="add-form">
+      {% if duplicate %}
+      <div class="notice error" role="alert">
+        Your church already has <strong>{{ duplicate.name }}</strong> on this date{% if duplicate.mine %}.
+        <a href="{{ '/admin/events/programs/' if duplicate.kind == 'program' else '/admin/folders/' }}{{ duplicate.id }}">Open it instead</a>.
+        {% else %}, added by {{ duplicate.email }}.{% endif %}
+      </div>
+      {% endif %}
+      {% include "_church_field.html" %}
+      <div class="field">
+        <label for="name">What was it?</label>
+        <input type="text" id="name" name="name" value="{{ values.name | default('') }}" maxlength="120" placeholder="e.g. Sunday service or Youth Convention" required>
+      </div>
+      <div class="field">
+        <label for="event_date">When was it?</label>
+        <input type="date" id="event_date" name="event_date" value="{{ values.event_date | default('') }}" max="{{ today }}" required>
+      </div>
+      <fieldset class="choices">
+        <legend>Where are the photos?</legend>
+        <label class="choice">
+          <input type="radio" name="source" value="device"{{ " checked" if values.source != "drive" }}>
+          <span><strong>On this phone or computer</strong><br>You'll choose them next.</span>
+        </label>
+        <label class="choice">
+          <input type="radio" name="source" value="drive"{{ " checked" if values.source == "drive" }}>
+          <span><strong>In a Google Drive folder</strong><br>You'll paste the folder's link.</span>
+        </label>
+      </fieldset>
+      <div id="drive-fields" class="drive-fields"{{ " hidden" if values.source != "drive" }}>
+        <ol class="steps">
+          <li>In Google Drive, open the folder and choose <strong>Share</strong>.</li>
+          <li>Add <code class="copyable">{{ share_address }}</code> as a <strong>Viewer</strong>.</li>
+          <li>Paste the folder's link here.</li>
+        </ol>
+        <div class="field">
+          <label for="drive_link">Google Drive folder link</label>
+          <input type="url" id="drive_link" name="drive_link" value="{{ values.drive_link | default('') }}" placeholder="https://drive.google.com/drive/folders/..."{{ " required" if values.source == "drive" }}>
+          <p class="field-hint">Add a new folder every week? <a href="/admin/updates">Turn on automatic updates</a> instead.</p>
+        </div>
+      </div>
+      {% set visibility = values.visibility | default("private") %}
+      {% include "_visibility_field.html" %}
+      {% include "_consent_field.html" %}
+      <div class="form-actions">
+        <button type="submit" class="btn btn-large">Continue</button>
+        {% if duplicate %}<button type="submit" class="btn btn-secondary" name="create_anyway" value="1">Add it anyway</button>{% endif %}
+      </div>
+    </form>
+  </main>
+
+  <script>
+    // The Drive link is only asked for, and only needed, for a Drive folder.
+    document.querySelectorAll('[name="source"]').forEach(function (choice) {
+      choice.addEventListener('change', showSource);
+    });
+    function showSource() {
+      var drive = document.querySelector('[name="source"]:checked').value === 'drive';
+      document.getElementById('drive-fields').hidden = !drive;
+      document.getElementById('drive_link').required = drive;
+      document.getElementById('drive_link').disabled = !drive;
+    }
+    showSource();
+  </script>
+
+  {% include "_foot.html" %}
+</body>
+</html>

@@ -94,6 +94,15 @@ def _process(photo: dict, upload_dir) -> None:
         conn.commit()
 
 
+def programs_in_progress() -> set[int]:
+    """Events with photos still waiting for face detection."""
+    with database.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT program_id FROM photos WHERE faces_status = 'pending' AND program_id IS NOT NULL"
+        ).fetchall()
+    return {r["program_id"] for r in rows}
+
+
 def progress(program_id: int) -> dict:
     """{"total", "pending", "failed"} photo counts for one event."""
     with database.get_connection() as conn:

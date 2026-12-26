@@ -50,7 +50,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, Form, Request
+from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse,
 )
@@ -65,7 +65,10 @@ from app import (
 )
 from app.drive_utils import InvalidDriveFolderLink, extract_folder_id
 from app.face_processing import ImageDecodeError, detect_faces
-from app.labels import format_date, format_service_label, guest_event_list, parse_date
+from app.labels import (
+    SERVICE_NAME, folder_state, format_date, format_service_label, format_timestamp_date, guest_event_list,
+    organiser_photo_list, parse_date,
+)
 from app.web import FACE_THUMB_CACHE_DIR, PHOTO_SIZES, THUMB_CACHE_DIR, UPLOAD_CACHE_DIR, templates
 
 logger = logging.getLogger(__name__)
@@ -74,11 +77,6 @@ logger = logging.getLogger(__name__)
 # anything bigger is either a much higher resolution than needed or not a
 # single-frame capture, so it's rejected rather than processed.
 MAX_SELFIE_BYTES = 8 * 1024 * 1024
-
-# Plain Drive "view" link for a file id — enough for a member to open/save
-# their own matched photo. Doesn't require any extra Drive API scope beyond
-# what ingestion already has, since it's just a URL template.
-DRIVE_VIEW_URL = "https://drive.google.com/file/d/{file_id}/view"
 
 logging.basicConfig(level=logging.INFO, force=True)
 
@@ -279,7 +277,7 @@ def oauth_callback(request: Request):
 
     Verifies the CSRF state, exchanges the authorization code for tokens,
     verifies the ID token, upserts the admin account, sets the session, and
-    redirects to /admin/track. Any failure (bad state, OAuthError) redirects
+    redirects to the organiser pages. Any failure (bad state, OAuthError) redirects
     to /admin/login?oauth_error=1.
     """
     # 1. Provider-side error (e.g. user denied consent)
@@ -317,7 +315,7 @@ def oauth_callback(request: Request):
         return RedirectResponse(url="/admin/login?oauth_error=1", status_code=303)
 
     # First time here: they set their church before anything else.
-    return web.go("/admin/track" if churches.joined(admin_id) else "/admin/my-church")
+    return web.go("/admin/photos" if churches.joined(admin_id) else "/admin/my-church")
 
 
 @app.post("/admin/logout")
@@ -325,45 +323,6 @@ def logout(request: Request):
     auth.clear_admin_session(request)
     return RedirectResponse(url="/admin/login", status_code=303)
 
-
-# ---------------------------------------------------------------------------
-# Track selection (10.6)
-# ---------------------------------------------------------------------------
-
-@app.get("/admin/track", response_class=HTMLResponse)
-def admin_track_get(request: Request):
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
-    admin = database.get_admin_account(auth.get_admin_id(request))
-    return templates.TemplateResponse(
-        "admin_track.html",
-        {"request": request, "admin": admin},
-    )
-
-
-@app.post("/admin/track", response_class=HTMLResponse)
-async def admin_track_post(request: Request):
-    redirect = auth.require_admin(request)
-    if redirect:
-        return redirect
-    form = await request.form()
-    track = form.get("track", "")
-    if track not in ("church", "events"):
-        admin = database.get_admin_account(auth.get_admin_id(request))
-        return templates.TemplateResponse(
-            "admin_track.html",
-            {"request": request, "admin": admin, "error": "Please choose a valid track."},
-            status_code=400,
-        )
-    database.set_admin_last_track(auth.get_admin_id(request), track)
-    target = "/admin/church" if track == "church" else "/admin/events"
-    return RedirectResponse(url=target, status_code=303)
-
-
-# ---------------------------------------------------------------------------
-# Admin folder intake
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # Resource ownership helpers (multi-tenancy)
@@ -389,30 +348,44 @@ def _get_program_or_404(program_id: int, admin_id: int):
     return program
 
 
-@app.get("/admin", response_class=HTMLResponse)
-def admin_home(request: Request):
-    return RedirectResponse(url="/admin/church", status_code=302)
+# ---------------------------------------------------------------------------
+# Organisers: everything they've added, and one form to add more
+# ---------------------------------------------------------------------------
+
+@app.get("/admin")
+@app.get("/admin/track")
+@app.get("/admin/church")
+@app.get("/admin/events")
+def admin_home():
+    """The first is where signing in leads; the others are older addresses."""
+    return web.go("/admin/photos", 302)
 
 
-def _church_photos_page(request: Request, values: dict | None = None, error: str | None = None, status_code: int = 200):
-    from app import drive_client
+@app.get("/admin/events/programs/new")
+def old_new_event():
+    return web.go("/admin/add", 302)
 
+
+@app.get("/admin/photos", response_class=HTMLResponse)
+def your_photos(request: Request):
+    redirect = web.require_church(request)
+    if redirect:
+        return redirect
     admin_id = auth.get_admin_id(request)
-    message = web.take_flash(request)
+    mine = churches.joined(admin_id)
     return templates.TemplateResponse(
-        "admin_church.html",
+        "admin_photos.html",
         {
             "request": request,
-            "folders": database.list_folders(admin_account_id=admin_id),
-            "cluster_count": database.count_clusters(admin_account_id=admin_id),
-            "churches": churches.joined(admin_id),
-            "values": values or {},
-            "today": _today(),
-            "share_address": drive_client.share_address(),
-            "error": error or message["error"],
-            "success": message["success"],
+            "photos": organiser_photo_list(
+                database.list_admin_programs(admin_id),
+                database.list_folders(admin_account_id=admin_id),
+                event_faces.programs_in_progress(),
+                # The church's name only helps people who have several.
+                {c["id"]: c["name"] for c in mine} if len(mine) > 1 else {},
+            ),
+            **web.take_flash(request),
         },
-        status_code=status_code,
     )
 
 
@@ -423,54 +396,115 @@ def _today() -> str:
     return (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
 
 
-@app.get("/admin/church", response_class=HTMLResponse)
-def admin_church(request: Request):
-    return web.require_church(request) or _church_photos_page(request)
+def _add_page(
+    request: Request, *, values: dict | None = None, error: str | None = None,
+    duplicate: dict | None = None, status_code: int = 200,
+):
+    from app import drive_client
+
+    message = web.take_flash(request)
+    return templates.TemplateResponse(
+        "admin_add.html",
+        {
+            "request": request,
+            "churches": churches.joined(auth.get_admin_id(request)),
+            "values": values or {},
+            "duplicate": duplicate,
+            "today": _today(),
+            "share_address": drive_client.share_address(),
+            "error": error or message["error"],
+            "success": message["success"],
+        },
+        status_code=status_code,
+    )
 
 
-@app.post("/admin/folders", response_class=HTMLResponse)
-async def submit_folder(request: Request):
+@app.get("/admin/add", response_class=HTMLResponse)
+def add_photos_form(request: Request):
+    return web.require_church(request) or _add_page(request)
+
+
+@app.post("/admin/add", response_class=HTMLResponse)
+async def add_photos(request: Request):
     redirect = web.require_church(request)
     if redirect:
         return redirect
     form = await request.form()
-    return await run_in_threadpool(_add_folder, request, form)
+    return await run_in_threadpool(_add_photos, request, form)
 
 
-def _add_folder(request: Request, form):
+def _add_photos(request: Request, form):
+    """Create an event to upload photos to, or link a Google Drive folder."""
     admin_id = auth.get_admin_id(request)
     values, error = web.read_event_form(form, admin_id)
+    values["source"] = "drive" if form.get("source") == "drive" else "device"
     values["drive_link"] = (form.get("drive_link") or "").strip()
     error = error or web.over_event_limit(admin_id, values["church_id"])
-    folder_id = None
-    if not error:
-        try:
-            folder_id = extract_folder_id(values["drive_link"])
-        except InvalidDriveFolderLink as e:
-            error = str(e)
-    if not error:
-        if database.folder_exists_for_admin(folder_id, admin_id):
-            error = "You've already added that folder."
-        elif database.folder_exists(folder_id):
-            error = "Someone else has already added that folder."
-            # Shown to the site owner as a sign of the same church twice.
-            database.record_drive_folder(values["church_id"], folder_id)
-        else:
-            error = web.drive_folder_problem(folder_id, admin_id)
+    drive_folder_id = None
+    if not error and values["source"] == "drive":
+        drive_folder_id, error = _check_drive_link(values, admin_id)
     if error:
-        return _church_photos_page(request, values, error, 400)
+        return _add_page(request, values=values, error=error, status_code=400)
+    if not form.get("create_anyway"):
+        duplicate = churches.find_same_event(values["church_id"], values["name"], values["event_date"])
+        if duplicate:
+            duplicate["mine"] = duplicate["admin_account_id"] == admin_id
+            return _add_page(request, values=values, duplicate=duplicate, status_code=409)
 
+    if drive_folder_id:
+        return _add_folder(request, admin_id, values, drive_folder_id)
+    program_id = database.insert_program(
+        values["name"], admin_account_id=admin_id, church_id=values["church_id"],
+        event_date=values["event_date"], visibility=values["visibility"],
+    )
+    database.insert_audit_log_v2(action="program_created", detail=values["name"], admin_account_id=admin_id)
+    return web.go(f"/admin/events/programs/{program_id}")
+
+
+def _check_drive_link(values: dict, admin_id: int) -> tuple[str | None, str | None]:
+    """(Drive folder id, None) for a link this organiser may add, or
+    (None, what's wrong with it)."""
+    try:
+        drive_folder_id = extract_folder_id(values["drive_link"])
+    except InvalidDriveFolderLink as e:
+        return None, str(e)
+    if database.folder_exists_for_admin(drive_folder_id, admin_id):
+        return None, "You've already added that folder."
+    if database.folder_exists(drive_folder_id):
+        # Shown to the site owner as a sign of the same church twice.
+        database.record_drive_folder(values["church_id"], drive_folder_id)
+        return None, "Someone else has already added that folder."
+    problem = web.drive_folder_problem(drive_folder_id, admin_id)
+    return (None, problem) if problem else (drive_folder_id, None)
+
+
+def _add_folder(request: Request, admin_id: int, values: dict, drive_folder_id: str):
     label = format_date(parse_date(values["event_date"]))
-    database.add_folder(
-        folder_id, values["drive_link"], label, admin_account_id=admin_id, church_id=values["church_id"],
+    folder_id = database.add_folder(
+        drive_folder_id, values["drive_link"], label, admin_account_id=admin_id, church_id=values["church_id"],
         event_name=values["name"], event_date=values["event_date"], visibility=values["visibility"],
     )
-    database.allow_folder_again(admin_id, folder_id)
+    database.allow_folder_again(admin_id, drive_folder_id)
     database.insert_audit_log_v2(
-        action="folder_added", detail=f"{values['name']}, {label} ({folder_id})", admin_account_id=admin_id
+        action="folder_added", detail=f"{values['name']}, {label} ({drive_folder_id})", admin_account_id=admin_id
     )
-    web.flash(request, success=f"{values['name']}, {label} was added. Press Process below to find the faces in it.")
-    return web.go("/admin/church")
+    if not _start_processing(folder_id):
+        web.flash(request, error="The folder was added, but Chakam couldn't start on its photos. Please try again.")
+    return web.go(f"/admin/folders/{folder_id}")
+
+
+def _start_processing(folder_id: int) -> bool:
+    """Go through a Drive folder's photos in the background."""
+    try:
+        # Set before the thread starts, so the page that comes back
+        # already shows the progress bar and Pause/Stop buttons.
+        database.update_folder_status(folder_id, "processing")
+        ingest_queue.start_local(folder_id)
+    except Exception:
+        logger.exception("Couldn't start ingestion for folder id=%s", folder_id)
+        database.update_folder_status(folder_id, "error")
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -485,25 +519,17 @@ def process_folder(request: Request, folder_id: int):
     admin_id = auth.get_admin_id(request)
     folder = _get_folder_or_404(folder_id, admin_id)
     if folder is None:
-        web.flash(request, error="That folder no longer exists.")
-    elif folder["status"] == "processing":
-        web.flash(request, error=f"\u201c{folder['label']}\u201d is already processing.")
-    else:
-        try:
-            # Set before the thread starts, so the page that comes back
-            # already shows the progress bar and Pause/Stop buttons.
-            database.update_folder_status(folder_id, "processing")
-            ingest_queue.start_local(folder_id)
-        except Exception:
-            logger.exception("Couldn't start ingestion for folder id=%s", folder_id)
-            database.update_folder_status(folder_id, "error")
-            web.flash(request, error="Couldn't start processing.")
-        else:
+        web.flash(request, error="Those photos no longer exist.")
+        return web.go("/admin/photos")
+    # A paused run is still there, and a second one would work against it.
+    if folder["status"] not in ("processing", "paused"):
+        if _start_processing(folder_id):
             database.insert_audit_log_v2(
                 action="folder_process_started", detail=folder["label"], admin_account_id=admin_id
             )
-            web.flash(request, success=f"Started processing \u201c{folder['label']}\u201d.")
-    return web.go("/admin/church")
+        else:
+            web.flash(request, error="Chakam couldn't start on these photos. Please try again.")
+    return web.go(f"/admin/folders/{folder_id}")
 
 
 @app.post("/admin/folders/{folder_id}/pause")
@@ -570,46 +596,25 @@ def folder_status(request: Request, folder_id: int):
     )
 
 
-@app.post("/admin/folders/{folder_id}/delete", response_class=HTMLResponse)
+@app.post("/admin/folders/{folder_id}/delete")
 def delete_folder(request: Request, folder_id: int):
     redirect = auth.require_admin(request)
     if redirect:
-        # JSON callers (e.g. the member-facing picker's delete button) need a
-        # proper 401 rather than a 303 redirect they'd silently follow.
-        if "application/json" in request.headers.get("accept", ""):
-            return JSONResponse({"error": "Not authenticated."}, status_code=401)
         return redirect
-
-    error = None
-    success = None
-
-    folder = _get_folder_or_404(folder_id, auth.get_admin_id(request))
+    admin_id = auth.get_admin_id(request)
+    folder = _get_folder_or_404(folder_id, admin_id)
     if folder is None:
-        error = "That folder no longer exists."
-    elif ingest_queue.is_active(folder_id) or folder["status"] in ("processing", "paused"):
-        error = f"Stop processing \u201c{folder['label']}\u201d before deleting it."
-    else:
-        label = folder["label"]
-        stored = database.stored_files_for(folder_id=folder_id)
-        database.delete_folder(folder_id)
-        web.delete_stored_images(stored)
-        database.insert_audit_log_v2(
-            action="folder_deleted",
-            detail=label,
-            admin_account_id=auth.get_admin_id(request),
-        )
-        success = (
-            f"Deleted \u201c{label}\u201d and its photos/faces. "
-            f"Run \u201cRecluster all faces\u201d to update people clusters."
-        )
-
-    if "application/json" in request.headers.get("accept", ""):
-        if error:
-            return JSONResponse({"error": error}, status_code=400)
-        web.flash(request, success=success)
-        return JSONResponse({"ok": True})
-    web.flash(request, error=error, success=success)
-    return web.go("/admin/church")
+        web.flash(request, error="Those photos no longer exist.")
+        return web.go("/admin/photos")
+    if ingest_queue.is_active(folder_id) or folder["status"] in ("processing", "paused"):
+        web.flash(request, error="Chakam is still going through these photos. Stop that first, then delete them.")
+        return web.go(f"/admin/folders/{folder_id}")
+    stored = database.stored_files_for(folder_id=folder_id)
+    database.delete_folder(folder_id)
+    web.delete_stored_images(stored)
+    database.insert_audit_log_v2(action="folder_deleted", detail=folder["label"], admin_account_id=admin_id)
+    web.flash(request, success=f"{folder['event_name'] or folder['label']} was deleted.")
+    return web.go("/admin/photos")
 
 
 @app.get("/admin/audit", response_class=HTMLResponse)
@@ -677,7 +682,7 @@ def admin_clusters(request: Request):
     Clusters are grouped by folder and numbered 1, 2, 3... *within each
     folder* (see database.list_clusters_grouped_by_folder) instead of by
     their raw database id, which otherwise climbs forever across every
-    "Recluster all faces" run and every new folder processed, and
+    "Group again" run and every new folder processed, and
     quickly stops meaning anything to an admin. A cluster that spans
     several folders (the same person across multiple weeks) gets its own
     number under each folder it appears in.
@@ -709,6 +714,7 @@ def admin_clusters(request: Request):
         {
             "request": request,
             "folders": folders,
+            **web.take_flash(request),
             "cluster_options_json": json.dumps(cluster_options),
         },
     )
@@ -1233,10 +1239,17 @@ def _back_to_church(event: dict) -> str:
     return f"/church/{church['id']}" if church and church["status"] == "approved" else "/find"
 
 
+# How many churches and events the search page lists before anyone searches.
+_FIRST_CHURCHES, _FIRST_EVENTS, _MOST_LISTED = 12, 6, 100
+
+
 @app.get("/find", response_class=HTMLResponse)
-def find_church(request: Request, country: str | None = None, region: str | None = None, q: str = "", by: str = "church"):
-    """Where guests start: pick a country and region, then search by church
-    or by event. The last place chosen is remembered on their device."""
+def find_page(
+    request: Request, country: str | None = None, region: str | None = None, q: str = "",
+    show_all: str = Query("", alias="all"),
+):
+    """Where guests start: one search for churches and events. The last place
+    chosen is remembered on their device."""
     remembered = request.session.get("place") or {}
     if country is None:
         country, region = remembered.get("country", churches.DEFAULT_COUNTRY), remembered.get("region", "")
@@ -1250,34 +1263,35 @@ def find_church(request: Request, country: str | None = None, region: str | None
     if my_church and my_church["status"] != "approved":
         my_church = None
     search = q[:100].strip()
-    context = {
-        "request": request,
-        "countries": churches.countries(),
-        "country": country,
-        "regions": churches.regions(country),
-        "region": region,
-        "search": search,
-        "my_church": my_church,
-    }
-    if by == "event":
-        events = churches.search_events(country, region, search)
-        elsewhere = not events and bool(search)
-        if elsewhere:
-            events = churches.search_events(search=search)
-        listed = guest_event_list(events)
-        return templates.TemplateResponse(
-            "find_events.html",
-            {**context, "events": listed[:100], "more": max(0, len(listed) - 100), "elsewhere": elsewhere},
-        )
-
     found = churches.list_public(country, region, search)
+    events = churches.search_events(country, region, search)
+    elsewhere = bool(search) and not found and not events
+    if elsewhere:
+        found, events = churches.list_public(search=search), churches.search_events(search=search)
+    listed = guest_event_list(events)
+    everything = bool(search or show_all)
+    most_churches, most_events = (_MOST_LISTED, _MOST_LISTED) if everything else (_FIRST_CHURCHES, _FIRST_EVENTS)
+    shown = {event["url"] for event in listed}
     return templates.TemplateResponse(
         "find_menu.html",
         {
-            **context,
-            "churches": found[:100],
-            "more": max(0, len(found) - 100),
-            "unassigned": guest_event_list(churches.public_events(None)),
+            "request": request,
+            "countries": churches.countries(),
+            "country": country,
+            "country_name": churches.country_name(country),
+            "regions": churches.regions(country),
+            "region": region,
+            "search": search,
+            "my_church": my_church,
+            "churches": found[:most_churches],
+            "events": listed[:most_events],
+            "more": max(0, len(found) - most_churches) + max(0, len(listed) - most_events),
+            "can_show_all": not everything,
+            "elsewhere": elsewhere,
+            # Older services that don't belong to a church can't be searched for.
+            "unassigned": [] if search else [
+                e for e in guest_event_list(churches.public_events(None)) if e["url"] not in shown
+            ],
         },
     )
 
@@ -1328,15 +1342,67 @@ def find_photos_scan(request: Request, folder_id: int):
     if folder is None:
         return _event_unavailable(request)
     _mark_device(request)
-    label = format_service_label(folder["label"])
     return templates.TemplateResponse("find_photos.html", {
         "request": request,
         "folder_id": folder_id,  # tells the capture JS which folder to scope
-        "folder_label": f"{folder['event_name']}, {label}" if folder["event_name"] not in ("", label) else label,
+        "event_label": _event_label(*_folder_title(folder)),
+        "capture_url": "/find/capture",
         "back_url": _back_to_church(folder),
         "brand": _brand(folder),
-        "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
     })
+
+
+def _folder_title(folder: dict) -> tuple[str, str]:
+    """A service's name and its date."""
+    day = format_timestamp_date(folder["event_date"]) or format_service_label(folder["label"])
+    return folder["event_name"] or SERVICE_NAME, day
+
+
+def _event_label(name: str, day: str) -> str:
+    return name if day in ("", name) else f"{name}, {day}"
+
+
+@app.get("/find/photos/{folder_id}/results", response_class=HTMLResponse)
+def folder_results(request: Request, folder_id: int):
+    """Results page for one service, like event_results."""
+    folder = _open_folder(request, folder_id)
+    if folder is None:
+        return _event_unavailable(request)
+    file_ids = database.get_folder_file_ids(folder_id, _found_photos(request, f"folder_{folder_id}"))
+    name, day = _folder_title(folder)
+    return _results_page(
+        request, folder, name, day, f"/find/photos/{folder_id}",
+        [tokens.sign_photo_token(file_id) for file_id in file_ids],
+    )
+
+
+def _remember_found(request: Request, key: str, photo_ids: list[int]) -> None:
+    """Keep the matches for the results page. The session is a cookie with a
+    4 KB limit, so only photo ids are kept, and only for the latest search."""
+    for old in [k for k in request.session if k.startswith("event_results_")]:
+        del request.session[old]
+    request.session[f"event_results_{key}"] = photo_ids
+
+
+def _found_photos(request: Request, key: str) -> list[int]:
+    # Older cookies hold dicts instead of ids; those just need a new scan.
+    return [i for i in request.session.get(f"event_results_{key}", []) if isinstance(i, int)]
+
+
+def _results_page(request: Request, event: dict, name: str, day: str, find_url: str, photo_tokens: list[str]):
+    return templates.TemplateResponse(
+        "event_results.html",
+        {
+            "request": request,
+            "event_name": name,
+            "event_label": _event_label(name, day),
+            "find_url": find_url,
+            "back_url": _back_to_church(event),
+            "brand": _brand(event),
+            "photo_tokens": photo_tokens,
+            "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
+        },
+    )
 
 
 @app.get("/find/reactions", response_class=HTMLResponse)
@@ -1420,6 +1486,9 @@ async def _read_selfie(request: Request, body: dict):
     return faces[0].embedding, None
 
 
+_NO_MATCH = "We didn't find you in these photos. Try again in brighter light, looking straight at the camera."
+
+
 def _event_unavailable(request: Request):
     return templates.TemplateResponse("event_unavailable.html", {"request": request}, status_code=404)
 
@@ -1437,9 +1506,7 @@ def event_find(request: Request, program_id: int):
         "find_photos.html",
         {
             "request": request,
-            "program": program,
-            "program_id": program_id,
-            "program_name": program["name"],
+            "event_label": _event_label(program["name"], format_timestamp_date(program["event_date"])),
             "capture_url": f"/events/{program_id}/find/capture",
             "back_url": _back_to_church(program),
             "brand": _brand(program),
@@ -1468,29 +1535,11 @@ async def event_capture(request: Request, program_id: int):
         return JSONResponse(
             {
                 "status": "no_match",
-                "message": "No matching photos found for this event yet — check back soon.",
+                "message": _NO_MATCH,
             }
         )
-
-    # Remember the matches for the results page. The session is a cookie
-    # with a 4 KB limit, so keep only photo ids, and only the latest event.
-    for key in [k for k in request.session if k.startswith("event_results_")]:
-        del request.session[key]
-    request.session[f"event_results_{program_id}"] = [p.photo_id for p in matched]
-
-    return JSONResponse(
-        {
-            "status": "match",
-            "message": f"Found {len(matched)} photo(s) of you!",
-            "photos": [
-                {
-                    "thumb_url": f"/find/photo/{tokens.sign_photo_token(p.storage_key, src='program')}",
-                    "program_name": program["name"],
-                }
-                for p in matched
-            ],
-        }
-    )
+    _remember_found(request, str(program_id), [p.photo_id for p in matched])
+    return JSONResponse({"status": "match", "results_url": f"/events/{program_id}/results"})
 
 
 @app.get("/events/{program_id}/results", response_class=HTMLResponse)
@@ -1501,22 +1550,10 @@ def event_results(request: Request, program_id: int):
     if program is None:
         return _event_unavailable(request)
 
-    # Older cookies hold dicts instead of ids; those just need a new scan.
-    photo_ids = [
-        i for i in request.session.get(f"event_results_{program_id}", []) if isinstance(i, int)
-    ]
-    storage_keys = database.get_program_storage_keys(program_id, photo_ids)
-
-    return templates.TemplateResponse(
-        "event_results.html",
-        {
-            "request": request,
-            "program": program,
-            "back_url": _back_to_church(program),
-            "brand": _brand(program),
-            "photo_tokens": [tokens.sign_photo_token(key, src="program") for key in storage_keys],
-            "link_lifetime": tokens.LINK_LIFETIME_SECONDS,
-        },
+    storage_keys = database.get_program_storage_keys(program_id, _found_photos(request, str(program_id)))
+    return _results_page(
+        request, program, program["name"], format_timestamp_date(program["event_date"]), f"/events/{program_id}/find",
+        [tokens.sign_photo_token(key, src="program") for key in storage_keys],
     )
 
 
@@ -1704,94 +1741,16 @@ async def find_capture(request: Request):
         return JSONResponse(
             {
                 "status": "no_match",
-                "message": "No matching photos found yet. New weeks get added regularly — check back soon.",
+                "message": _NO_MATCH,
             }
         )
-
-    return JSONResponse(
-        {
-            "status": "match",
-            "message": f"Found {len(matched_photos)} photo(s) of you!",
-            "photos": [
-                {
-                    # Phase 6: an actual thumbnail the gallery can render
-                    # inline, via a token scoped to this one matched photo
-                    # rather than the raw Drive file id (see /find/photo).
-                    "thumb_url": f"/find/photo/{tokens.sign_photo_token(p.drive_file_id)}",
-                    "drive_view_url": DRIVE_VIEW_URL.format(file_id=p.drive_file_id),
-                    "folder_label": format_service_label(p.folder_label),
-                }
-                for p in matched_photos
-            ],
-        }
-    )
+    _remember_found(request, f"folder_{folder_id}", [p.photo_id for p in matched_photos])
+    return JSONResponse({"status": "match", "results_url": f"/find/photos/{folder_id}/results"})
 
 
 # ---------------------------------------------------------------------------
-# Clustering (Phase 3)
+# One event or service (tasks 12.1-12.4, 13.1)
 # ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# Admin events dashboard and program management (tasks 12.1-12.4, 13.1)
-# ---------------------------------------------------------------------------
-
-def _events_page(
-    request: Request, *, form: bool = False, values: dict | None = None, error: str | None = None,
-    duplicate: dict | None = None, status_code: int = 200,
-):
-    admin_id = auth.get_admin_id(request)
-    message = web.take_flash(request)
-    return templates.TemplateResponse(
-        "admin_events.html",
-        {
-            "request": request,
-            "programs": database.list_admin_programs(admin_id),
-            "show_new_form": form,
-            "churches": churches.joined(admin_id),
-            "values": values or {},
-            "duplicate": duplicate,
-            "today": _today(),
-            "error": error or message["error"],
-            "success": message["success"],
-        },
-        status_code=status_code,
-    )
-
-
-@app.get("/admin/events", response_class=HTMLResponse)
-def admin_events_dashboard(request: Request):
-    return web.require_church(request) or _events_page(request)
-
-
-@app.get("/admin/events/programs/new", response_class=HTMLResponse)
-def new_program_form(request: Request):
-    return web.require_church(request) or _events_page(request, form=True)
-
-
-@app.post("/admin/events/programs/new", response_class=HTMLResponse)
-async def create_program(request: Request):
-    """Create an event, then go to its page to upload photos."""
-    redirect = web.require_church(request)
-    if redirect:
-        return redirect
-    admin_id = auth.get_admin_id(request)
-    form = await request.form()
-    values, error = web.read_event_form(form, admin_id)
-    error = error or web.over_event_limit(admin_id, values["church_id"])
-    if error:
-        return _events_page(request, form=True, values=values, error=error, status_code=400)
-    if not form.get("create_anyway"):
-        duplicate = churches.find_same_event(values["church_id"], values["name"], values["event_date"])
-        if duplicate:
-            duplicate["mine"] = duplicate["admin_account_id"] == admin_id
-            return _events_page(request, form=True, values=values, duplicate=duplicate, status_code=409)
-    program_id = database.insert_program(
-        values["name"], admin_account_id=admin_id, church_id=values["church_id"],
-        event_date=values["event_date"], visibility=values["visibility"],
-    )
-    database.insert_audit_log_v2(action="program_created", detail=values["name"], admin_account_id=admin_id)
-    return web.go(f"/admin/events/programs/{program_id}")
-
 
 async def _save_event(request: Request, kind: str, event: dict, page: str):
     """Change an event's or service's name, date or who can find it."""
@@ -1816,7 +1775,7 @@ async def _save_event(request: Request, kind: str, event: dict, page: str):
 
 @app.get("/admin/folders/{folder_id}", response_class=HTMLResponse)
 def folder_detail(request: Request, folder_id: int):
-    """One service: its details, share link and QR code."""
+    """One service: how far its photos have got, its share link and its details."""
     redirect = web.require_church(request)
     if redirect:
         return redirect
@@ -1824,11 +1783,17 @@ def folder_detail(request: Request, folder_id: int):
     if folder is None:
         return Response(status_code=404)
     parsed = parse_date(folder["label"])
+    photo_count = database.count_photos_for_folder(folder_id)
+    name, day = _folder_title(dict(folder))
     return templates.TemplateResponse(
         "admin_folder_detail.html",
         {
             "request": request,
             "folder": folder,
+            "folder_name": name,
+            "day": day,
+            "state": folder_state(folder["status"], photo_count),
+            "photo_count": photo_count,
             "church": churches.get(folder["church_id"]) if folder["church_id"] else None,
             "event_date": folder["event_date"] or (parsed.isoformat() if parsed else ""),
             "today": _today(),
@@ -1910,7 +1875,7 @@ def toggle_program_status(request: Request, program_id: int):
     database.set_program_status(program_id, new_status)
     database.insert_audit_log_v2(
         action="program_status_changed",
-        detail=f"{program['name']} \u2192 {new_status}",
+        detail=f"{program['name']} is {'online' if new_status == 'active' else 'offline'}",
         admin_account_id=admin_id,
     )
     return RedirectResponse(url=f"/admin/events/programs/{program_id}", status_code=303)
@@ -1927,7 +1892,8 @@ def delete_program(request: Request, program_id: int):
     database.delete_program(program_id)
     web.delete_stored_images(stored)
     database.insert_audit_log_v2(action="program_deleted", detail=program["name"], admin_account_id=admin_id)
-    return RedirectResponse(url="/admin/events", status_code=303)
+    web.flash(request, success=f"{program['name']} was deleted.")
+    return web.go("/admin/photos")
 
 
 MAX_PHOTO_SIZE = int(os.environ.get("MAX_PHOTO_SIZE_BYTES", 10 * 1024 * 1024))
@@ -2029,12 +1995,11 @@ def recluster(request: Request):
             admin_account_id=auth.get_admin_id(request),
         )
         success = (
-            f"Reclustered {summary['faces']} faces into {summary['clusters']} "
-            f"people ({summary['unclustered']} not yet grouped)."
+            f"Done. People grouped: {summary['clusters']}. Faces that only appear once: {summary['unclustered']}."
         )
     except Exception:
         logger.exception("Clustering failed")
         error = "Grouping people didn't work. Please try again."
 
     web.flash(request, error=error, success=success)
-    return web.go("/admin/church")
+    return web.go("/admin/clusters")

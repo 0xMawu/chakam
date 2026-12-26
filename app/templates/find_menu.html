@@ -10,64 +10,71 @@
 
   <main class="page">
     <div class="page-head">
-      <span class="eyebrow">Find my photos</span>
-      <h1>Which church were you at?</h1>
-      <p class="lede">Choose the region, then the church, or search by event instead. Got a link or QR code from your church? Open that instead.</p>
+      <h1>Where were you?</h1>
+      <p class="lede">Search for your church or event. If someone sent you a link or QR code, open that instead.</p>
     </div>
 
-    {% set by = "church" %}
-    {% include "_find_tabs.html" %}
-
-    {% if my_church %}
-    <a class="link-card" href="/church/{{ my_church.id }}" style="margin-bottom:22px">
+    {% if my_church and not search %}
+    <a class="link-card row-card" href="/church/{{ my_church.id }}" style="margin-bottom:22px">
       <span class="link-card-body">
-        <span class="link-card-title">{{ my_church.name }}</span>
-        <span class="link-card-text">The church you chose last time</span>
+        <span class="row-date">Last time you chose</span>
+        <span class="row-title">{{ my_church.name }}</span>
       </span>
       <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
     </a>
     {% endif %}
 
     <form method="get" action="/find" class="panel" id="find-form">
-      {% set any_region = true %}
-      {% include "_place_fields.html" %}
       <div class="field">
-        <label for="q">Church name</label>
-        <input type="text" id="q" name="q" value="{{ search }}" maxlength="100" placeholder="Part of the name is enough">
+        <label for="q">Church, event or town</label>
+        <input type="search" id="q" name="q" value="{{ search }}" maxlength="100" placeholder="Part of the name is enough">
       </div>
-      <button type="submit" class="btn">Show churches</button>
+      <details class="place">
+        <summary>{{ region ~ ", " if region }}{{ country_name }}{{ ", all regions" if regions and not region }} <span>Change place</span></summary>
+        {% set any_region = true %}
+        {% include "_place_fields.html" %}
+      </details>
+      <button type="submit" class="btn btn-block">Search</button>
     </form>
 
     <div id="results">
+    {% if elsewhere and (churches or events) %}<p class="hint">Nothing matched in the place you chose, but we found this somewhere else.</p>{% endif %}
     {% if churches %}
+      <h2 class="list-title">Churches</h2>
       <ul class="stack stack-sm">
         {% for c in churches %}
         <li>
           <a class="link-card row-card" href="/church/{{ c.id }}">
             <span class="link-card-body">
               <span class="row-title">{{ c.name }}</span>
-              <span class="row-date">{{ c.town }}{{ ", " ~ c.region if c.region }}</span>
+              <span class="link-card-text">{{ c.town }}{{ ", " ~ c.region if c.region }}</span>
             </span>
-            <span class="row-meta">{{ c.event_count }} event{{ "" if c.event_count == 1 else "s" }}</span>
             <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
           </a>
         </li>
         {% endfor %}
       </ul>
-      {% if more %}<p class="hint">{{ more }} more. Type part of the name to narrow it down.</p>{% endif %}
-    {% else %}
+    {% endif %}
+    {% if events %}
+      <h2 class="list-title">Events</h2>
+      {% include "_event_list.html" %}
+    {% endif %}
+    {% if more %}
+      {% if can_show_all %}<p class="hint list-more"><a href="/find?{{ {'country': country, 'region': region, 'all': 1} | urlencode }}">Show all churches and events</a></p>
+      {% else %}<p class="hint list-more">{{ more }} more. Type part of the name to narrow it down.</p>{% endif %}
+    {% endif %}
+    {% if not churches and not events %}
       <div class="card empty-card">
-        <h2>No churches found here</h2>
-        <p>{{ "Try all regions, or a shorter name." if search or region else "None have been added in this country yet." }} If your church isn't on Chakam, ask whoever takes its photos to add it.</p>
+        <h2>Nothing found</h2>
+        <p>{{ "Try a shorter name, or just one word of it." if search else "Nothing has been added here yet. Try another place." }} Some events are private and only open with a link or QR code, so ask your church for it.</p>
       </div>
     {% endif %}
-    </div>
-
     {% if unassigned %}
-    <h2 style="margin:36px 0 14px">Other photos</h2>
-    {% set events = unassigned %}
-    {% include "_event_list.html" %}
+      <h2 class="list-title">Other photos</h2>
+      {% set events = unassigned %}
+      {% include "_event_list.html" %}
     {% endif %}
+    </div>
   </main>
 
   {% include "_foot.html" %}

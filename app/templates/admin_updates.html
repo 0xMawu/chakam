@@ -10,14 +10,13 @@
 
   <main class="page page-form" style="max-width:48rem">
     <div class="page-head">
-      <span class="eyebrow">Automatic updates</span>
-      <h1>Add photos without lifting a finger</h1>
+      <h1>Automatic updates</h1>
       <p class="lede">Chakam checks your Google Drive folder every {{ minutes }} minute{{ "" if minutes == 1 else "s" }} and adds each new service by itself.</p>
     </div>
 
     {% include "_messages.html" %}
     {% if needs_plan %}
-    <div class="notice notice-privacy">Automatic updates are part of the paid plan. On the free plan, you can still add each folder yourself under <a href="/admin/church">Church photos</a>. <a href="/admin/plan">See the plans</a></div>
+    <div class="notice notice-privacy">Automatic updates are part of the paid plan. On the free plan, you can still add each folder yourself under <a href="/admin/add">Add photos</a>. <a href="/admin/plan">See the plans</a></div>
     {% endif %}
 
     {% if watch %}
@@ -57,8 +56,8 @@
     </details>
     {% endif %}
 
-    <div class="panel">
-      <h2>How to set it up</h2>
+    <{{ "details" if watch else "div" }} class="panel">
+      {% if watch %}<summary>How to set up a folder</summary>{% else %}<h2>How to set it up</h2>{% endif %}
       <ol class="steps">
         <li>In Google Drive, make one main folder for your church's photos.</li>
         <li>Inside it, make a folder for each service and name it with the date, like <strong>2026-12-20</strong> or <strong>20 December 2026</strong>.</li>
@@ -67,7 +66,7 @@
         <li>If the main folder belongs to another Google account, make an empty folder named <code class="copyable">{{ proof_code }}</code> inside it. That shows it's yours to share.</li>
         <li>Paste the main folder's link below and turn it on.</li>
       </ol>
-    </div>
+    </{{ "details" if watch else "div" }}>
 
     {% if not needs_plan %}
     <{{ "details" if watch else "div" }} class="panel"{{ " open" if watch and values }}>

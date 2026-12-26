@@ -1,64 +1,31 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" type="image/png" href="../static/favicon.svg">
-  <title>Audit Log — CHAKAM</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,500;1,9..144,400&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css">
-  <script>try{if(localStorage.getItem('chakam-theme')==='dark')document.documentElement.classList.add('dark')}catch(e){}</script>
+  {% set title = "Activity" %}
+  {% include "_head.html" %}
 </head>
 <body>
-  {% set nav_active = 'audit' %}
-  {% include '_admin_nav.html' %}
+  {% set nav_active = "audit" %}
+  {% include "_admin_nav.html" %}
 
-  <main class="page page-wide">
+  <main class="page">
     <div class="page-head">
-      <span class="eyebrow">Admin</span>
-      <h1>Audit Log</h1>
+      <h1>Activity</h1>
+      <p class="lede">What has been done with your photos, newest first.</p>
     </div>
 
-    <div class="panel">
-      <p class="hint">
-        Your {{ entries|length }} most recent action(s): folder
-        adds/processing/deletes, events, uploads, reclusters, and manual
-        cluster corrections (moving or grouping faces).
-      </p>
-
-      {% if entries %}
-      <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>When</th>
-            <th>Actor</th>
-            <th>Action</th>
-            <th>Detail</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for entry in entries %}
-          <tr>
-            <td class="folder-id">{{ entry.created_at }}</td>
-            <td>{{ entry.actor or entry.actor_email or 'unknown' }}</td>
-            <td>{{ entry.action }}</td>
-            <td>{{ entry.detail or "" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      </div>
-      {% else %}
-      <p class="empty-state">No admin actions recorded yet.</p>
-      {% endif %}
-    </div>
+    {% if entries %}
+    <ul class="panel people">
+      {% for entry in entries %}
+      <li><span class="person">{{ entry.action | activity }}<span class="hint">{{ entry.detail ~ " · " if entry.detail }}{{ entry.created_at | nice_date }}, {{ entry.created_at[11:16] }} GMT</span></span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="panel"><p class="empty-state">Nothing here yet.</p></div>
+    {% endif %}
+    <p class="hint"><a href="/admin/backup">Download a backup of your data</a>. It has your events and face data, but not the photos themselves.</p>
   </main>
 
-  {% include "_site_footer.html" %}
-  <script src="/static/theme.js"></script>
-  <script src="/static/nav.js"></script>
+  {% include "_foot.html" %}
 </body>
 </html>

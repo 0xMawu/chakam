@@ -837,6 +837,21 @@ def get_program_storage_keys(program_id: int, photo_ids: list[int]) -> list[str]
     return [by_id[i] for i in photo_ids if i in by_id]
 
 
+def get_folder_file_ids(folder_id: int, photo_ids: list[int]) -> list[str]:
+    """Drive file ids for these photos, in the order given. Ids that no
+    longer exist, are hidden or belong to another folder are left out."""
+    if not photo_ids:
+        return []
+    marks = ",".join("?" for _ in photo_ids)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT id, drive_file_id FROM photos WHERE folder_id = ? AND hidden = 0 AND id IN ({marks})",
+            (folder_id, *photo_ids),
+        ).fetchall()
+    by_id = {r["id"]: r["drive_file_id"] for r in rows}
+    return [by_id[i] for i in photo_ids if i in by_id]
+
+
 def export_admin_backup(admin_id: int, path: Path) -> None:
     """Write one organiser's own data to a new SQLite file, whichever
     database the app runs on. Nobody else's rows are ever copied."""

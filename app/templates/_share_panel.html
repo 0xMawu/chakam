@@ -1,6 +1,6 @@
     <div class="panel">
       <h2>Share with guests</h2>
-      <p class="hint">{{ "Anyone with this link can open the event and find photos of themselves." if visibility != "public" else "Guests can find this on your church's page, or use this link." }}</p>
+      <p class="hint">{{ share_note ~ " " if share_note }}{{ "Anyone with this link can open the event and find photos of themselves." if visibility != "public" else "Guests can use this link, or find it on your church's page once the church is approved." if church and church.status != "approved" else "Guests can use this link, or find it on your church's page." }}</p>
       <div class="share-row">
         <img class="share-qr" src="{{ share.qr }}" alt="QR code for this event's link" width="180" height="180">
         <div class="share-link">

@@ -1,31 +1,118 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  {% set title = "Service" %}
+  {% set title = folder_name %}
   {% include "_head.html" %}
 </head>
 <body>
-  {% set nav_active = "church" %}
+  {% set nav_active = "photos" %}
   {% include "_admin_nav.html" %}
 
-  <main class="page page-form" style="max-width:48rem">
-    <a href="/admin/church" class="back-link">
-      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
-      Back to Church photos
-    </a>
-    {% include "_messages.html" %}
+  <main class="page page-form">
+    <a href="/admin/photos" class="back-link"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg> Your photos</a>
     <div class="page-head">
-      <span class="eyebrow">Church photos</span>
-      <h1>{{ folder.event_name or folder.label }}</h1>
+      <div class="title-row">
+        <h1>{{ folder_name }}</h1>
+        <span class="badge {{ state.kind }}">{{ state.text }}</span>
+      </div>
+      <p class="lede">{{ day }} · {{ "{:,}".format(photo_count) }} photo{{ "" if photo_count == 1 else "s" }} from Google Drive</p>
     </div>
-    {% if folder.status != "processed" %}<div class="notice notice-privacy">The link works once this folder has been processed.</div>{% endif %}
+
+    {% include "_messages.html" %}
+
+    {% if folder.status in ("processing", "paused") %}
+    <div class="panel" id="progress">
+      <h2>{{ "Paused" if folder.status == "paused" else "Getting your photos ready" }}</h2>
+      <p class="hint"><span id="progress-text" aria-live="polite">{{ folder.processed_count }} of {{ folder.total_count }} photos done.</span> You can leave this page.</p>
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="progress-fill" style="width:{{ ((folder.processed_count / folder.total_count * 100) if folder.total_count else 0) | round(0, 'floor') }}%"></div></div>
+      <div class="notice error" id="progress-error" role="alert" hidden></div>
+      <div class="row-actions">
+        {% if folder.status == "paused" %}
+        <button type="button" class="btn btn-small" data-action="resume">Carry on</button>
+        {% else %}
+        <button type="button" class="btn btn-small btn-secondary" data-action="pause">Pause</button>
+        {% endif %}
+        <button type="button" class="btn btn-small btn-danger" data-action="stop">Stop</button>
+      </div>
+    </div>
+    {% elif folder.status != "processed" or folder.failed_count or folder.left_out or not photo_count %}
+    <div class="panel">
+      <h2>{{ {"pending": "Not started yet", "cancelled": "Stopped", "error": "Something went wrong"}.get(folder.status, "Some photos were missed" if photo_count else "No photos found") }}</h2>
+      <p class="hint">
+        {% if folder.status == "pending" %}Chakam hasn't gone through this folder's photos yet.
+        {% elif folder.status == "cancelled" %}Guests can't open this until all the photos have been gone through.
+        {% elif folder.status == "error" %}Check that the folder is still shared with Chakam, then try again.
+        {% elif not photo_count and not folder.failed_count %}Put the photos directly in the folder, not in folders inside it, and check that it's shared with Chakam.
+        {% endif %}
+        {% if folder.failed_count %}{{ folder.failed_count }} photo{{ "" if folder.failed_count == 1 else "s" }} couldn't be read.{% endif %}
+        {% if folder.left_out %}{{ folder.left_out }} left out, over the limit.{% endif %}
+      </p>
+      <form method="post" action="/admin/folders/{{ folder.id }}/process"><button type="submit" class="btn">{{ {"pending": "Start", "cancelled": "Carry on"}.get(folder.status, "Try again") }}</button></form>
+    </div>
+    {% endif %}
+
     {% set visibility = folder.visibility %}
     {% set poster_url = "/admin/folders/" ~ folder.id ~ "/poster" %}
+    {% if folder.status != "processed" %}{% set share_note = "The link works once the photos are ready." %}{% endif %}
     {% include "_share_panel.html" %}
     {% set edit_url = "/admin/folders/" ~ folder.id ~ "/edit" %}
-    {% set event_name = folder.event_name or "Church service" %}
+    {% set event_name = folder_name %}
     {% include "_event_details_form.html" %}
+
+    {% if folder.status not in ("processing", "paused") %}
+    <details class="panel">
+      <summary>Delete</summary>
+      <p class="hint">Deleting removes these photos and their face data from Chakam for good. Your originals in Google Drive aren't touched.</p>
+      <form method="post" action="/admin/folders/{{ folder.id }}/delete" onsubmit="return window.confirm('Delete these photos from Chakam? This can\'t be undone.')">
+        <button type="submit" class="btn btn-danger">Delete photos</button>
+      </form>
+    </details>
+    {% endif %}
   </main>
+
+  {% if folder.status in ("processing", "paused") %}
+  <script>
+    // Shows how far Chakam has got, and loads the page again when it's done.
+    (function () {
+      var page = '/admin/folders/{{ folder.id }}';
+      var shown = '{{ folder.status }}';
+      var error = document.getElementById('progress-error');
+
+      async function check() {
+        try {
+          var res = await fetch(page + '/status');
+          if (!res.ok) return;
+          var now = await res.json();
+          if (now.status !== shown) { window.location.assign(page); return; }
+          document.getElementById('progress-text').textContent = now.processed_count + ' of ' + now.total_count + ' photos done.';
+          if (now.total_count) document.getElementById('progress-fill').style.width = Math.floor(now.processed_count / now.total_count * 100) + '%';
+        } catch (e) { /* offline for a moment: checked again soon */ }
+      }
+      setInterval(check, 2000);
+
+      document.querySelectorAll('[data-action]').forEach(function (button) {
+        button.addEventListener('click', async function () {
+          error.hidden = true;
+          button.disabled = true;
+          try {
+            var res = await fetch(page + '/' + button.dataset.action, { method: 'POST', headers: { Accept: 'application/json' } });
+            if (res.ok && !res.redirected) {
+              if (button.dataset.action === 'stop') button.textContent = 'Stopping…';
+              else window.location.assign(page);
+              return;
+            }
+            var reply = await res.json().catch(function () { return {}; });
+            error.textContent = reply.error || "That didn't work. Reload the page and try again.";
+          } catch (e) {
+            error.textContent = "Couldn't reach Chakam. Check your connection and try again.";
+          }
+          error.hidden = false;
+          button.disabled = false;
+        });
+      });
+    })();
+  </script>
+  {% endif %}
 
   {% include "_foot.html" %}
 </body>

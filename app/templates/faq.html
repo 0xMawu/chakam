@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  {% set title = "FAQs" %}
+  {% set title = "Help" %}
   {% include "_head.html" %}
 </head>
 <body>
@@ -10,8 +10,7 @@
 
   <main class="page">
     <div class="page-head">
-      <span class="eyebrow">Help</span>
-      <h1>Frequently asked questions</h1>
+      <h1>Help</h1>
       <p class="lede">Answers for guests and organisers, and who to contact when something goes wrong.</p>
     </div>
 
@@ -45,7 +44,7 @@
       <details id="find-photos">
         <summary>How do I find my photos?</summary>
         <ol>
-        <li>Open the link or QR code from your church. If you don't have one, go to <a href="/find">Find my photos</a> and search by church or by event.</li>
+        <li>Open the link or QR code from your church. If you don't have one, go to <a href="/find">Find my photos</a> and search for your church or event.</li>
         <li>Choose the service or event you were at.</li>
         <li>Press <strong>Start camera</strong>, look straight at it, then press <strong>Find my photos</strong>.</li>
         <li>Open the photos you like and download them.</li>
@@ -60,7 +59,7 @@
         <ul>
         <li>Many events are private and only open with a link or QR code. Ask your church for it.</li>
         <li>New churches are listed once Chakam has approved them.</li>
-        <li>Check the country and region, or choose <strong>All regions</strong>.</li>
+        <li>Choose <strong>Change place</strong> to check the country and region.</li>
         <li>Your church may not be on Chakam yet. Ask whoever takes its photos to add it.</li>
         </ul>
       </details>
@@ -144,7 +143,7 @@
       </details>
       <details id="share">
         <summary>How do I share an event with guests?</summary>
-        <p>Open the event, or choose <strong>Share</strong> next to a Drive folder. Copy the link into your group chat, or download the QR code and show it on a screen or print it.</p>
+        <p>Open <strong>Your photos</strong> from the menu and choose the event. Copy the link into your group chat, or download the QR code and show it on a screen or print it.</p>
       </details>
       {% if plans.enabled() %}
       {% set limits = plans.settings() %}
@@ -180,9 +179,10 @@
       <details id="upload">
         <summary>How do I upload photos?</summary>
         <ol>
-        <li>Open <strong>Event photos</strong> from the menu and choose <strong>New event</strong>.</li>
-        <li>Enter the name and date, choose who can find it and confirm that you have permission.</li>
-        <li>Choose <strong>Create event and add photos</strong>, select your photos and upload them.</li>
+        <li>Open <strong>Add photos</strong> from the menu.</li>
+        <li>Enter the name and date, and choose <strong>On this phone or computer</strong>.</li>
+        <li>Choose who can find the photos and confirm that you have permission.</li>
+        <li>Choose <strong>Continue</strong>, select your photos and upload them.</li>
         <li>Keep the page open until the upload finishes. Chakam then finds the faces by itself.</li>
         </ol>
         <p>Photos can be up to {{ max_photo_mb }} MB each. An event holds up to {{ "{:,}".format(max_event_photos) }} photos{% if plans.enabled() %} on the free plan and {{ "{:,}".format(plans.settings().paid_photos) }} on a paid one{% else %}, and an account can add {{ events_per_month }} events in 30 days{% endif %}.</p>
@@ -195,10 +195,10 @@
         <summary>How do I link a Google Drive folder?</summary>
         <ol>
         <li>Put the photos directly in one Drive folder. Chakam doesn't look in folders inside it.</li>
-        <li>In Google Drive, open the folder, choose <strong>Share</strong> and add {% if share_address %}<code class="copyable">{{ share_address }}</code>{% else %}the Chakam address shown on your <a href="/admin/church">Church photos</a> page{% endif %} as a <strong>Viewer</strong>.</li>
-        <li>In Chakam, open <strong>Church photos</strong> from the menu. Enter the event's name and date, and paste the folder's link.</li>
-        <li>Choose who can find the photos, confirm that you have permission and choose <strong>Add folder</strong>.</li>
-        <li>Find the folder in the list below and choose <strong>Process</strong>. The progress bar shows how far it is.</li>
+        <li>In Google Drive, open the folder, choose <strong>Share</strong> and add {% if share_address %}<code class="copyable">{{ share_address }}</code>{% else %}the Chakam address shown on your <a href="/admin/add">Add photos</a> page{% endif %} as a <strong>Viewer</strong>.</li>
+        <li>In Chakam, open <strong>Add photos</strong> from the menu. Enter the name and date, choose <strong>In a Google Drive folder</strong> and paste the folder's link.</li>
+        <li>Choose who can find the photos, confirm that you have permission and choose <strong>Continue</strong>.</li>
+        <li>Chakam starts by itself. The progress bar shows how far it is.</li>
         </ol>
         <p>Chakam can only read the folder. It can't change or delete anything in your Drive. It adds up to {{ "{:,}".format(max_folder_photos) }} photos from each folder{% if plans.enabled() %} on the free plan and {{ "{:,}".format(plans.settings().paid_photos) }} on a paid one{% endif %}.</p>
       </details>
@@ -212,7 +212,7 @@
       </details>
       <details id="delete-event">
         <summary>How do I delete an event or folder?</summary>
-        <p>For uploads, open the event and choose <strong>Delete program</strong>. For Drive folders, choose <strong>Delete</strong> next to the folder on the <strong>Church photos</strong> page. Both remove the photos and face data from Chakam and can't be undone. Your originals in Google Drive aren't touched.</p>
+        <p>Open <strong>Your photos</strong> from the menu, choose the event, then open <strong>Take offline or delete</strong> or <strong>Delete</strong> at the bottom. Deleting removes the photos and face data from Chakam and can't be undone. Your originals in Google Drive aren't touched.</p>
       </details>
     </section>
 
@@ -229,7 +229,7 @@
         <li>Inside it, make a folder for each service, named with its date, such as <strong>2026-12-20</strong> or <strong>20 December 2026</strong>.</li>
         <li>Inside each date, make a folder named <strong>outside</strong> and put the photos you want to share in it.</li>
         <li>Share the main folder with {% if share_address %}<code class="copyable">{{ share_address }}</code>{% else %}the address shown on the <a href="/admin/updates">Automatic updates</a> page{% endif %} as a <strong>Viewer</strong>.</li>
-        <li>In Chakam, open <strong>Automatic updates</strong> from the menu, paste the main folder's link and turn it on.</li>
+        <li>In Chakam, open <strong>More</strong> in the menu, then <strong>Automatic updates</strong>. Paste the main folder's link and turn it on.</li>
         </ol>
         <p>If the main folder belongs to another Google account, the page shows a code to use as the name of an empty folder inside it.</p>
       </details>
@@ -247,7 +247,7 @@
       </details>
       <details id="updates-delete">
         <summary>How do I delete a service that was added automatically?</summary>
-        <p>Choose <strong>Delete</strong> next to it on the <strong>Church photos</strong> page. Chakam won't add it again, even if it's still in your Drive folder. If you change your mind, open <strong>Automatic updates</strong>, then <strong>Services you deleted</strong>, and choose <strong>Allow again</strong>. Photos that guests asked to have removed stay out.</p>
+        <p>Open it from <strong>Your photos</strong> and choose <strong>Delete</strong> at the bottom. Chakam won't add it again, even if it's still in your Drive folder. If you change your mind, open <strong>Automatic updates</strong>, then <strong>Services you deleted</strong>, and choose <strong>Allow again</strong>. Photos that guests asked to have removed stay out.</p>
       </details>
       <details id="updates-off">
         <summary>What happens if I turn them off?</summary>
