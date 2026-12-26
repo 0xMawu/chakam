@@ -7,6 +7,7 @@
    ========================================================================== */
 
 :root {
+  --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a7d73' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --radius: 20px;
   --radius-xl: 24px;
   --radius-2xl: 28px;
@@ -94,6 +95,16 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 img { max-width: 100%; }
 
+/* One arrow for everything that opens: lists to choose from and folded parts. */
+summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: ""; flex: none; width: 18px; height: 18px; margin-left: auto; background: var(--muted-foreground);
+  -webkit-mask: var(--arrow) center / contain no-repeat; mask: var(--arrow) center / contain no-repeat;
+  transition: transform 0.2s;
+}
+details[open] > summary::after { transform: rotate(180deg); }
+
 .icon {
   width: 1.15em; height: 1.15em; flex: none;
   fill: none; stroke: currentColor; stroke-width: 2;
@@ -113,7 +124,8 @@ img { max-width: 100%; }
   flex-wrap: wrap; gap: 8px 20px;
   padding: 14px 20px;
 }
-.brand { display: inline-flex; align-items: center; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; }
+.brand-icon { display: block; flex: none; width: 32px; height: 32px; }
 .logo { display: block; height: 28px; width: auto; }
 .logo-on-dark { display: none; }
 html.dark .logo-on-light { display: none; }
@@ -228,6 +240,10 @@ input[type="text"], input[type="url"], input[type="password"], input[type="date"
   background: var(--card); color: var(--foreground);
   font-size: 16px;  /* any smaller and iPhones zoom in on the field */
 }
+select {
+  -webkit-appearance: none; appearance: none; padding-right: 42px; text-overflow: ellipsis;
+  background-image: var(--arrow); background-position: right 14px center; background-size: 18px; background-repeat: no-repeat;
+}
 input::placeholder { color: var(--muted-foreground); opacity: 0.8; }
 input:focus-visible, select:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
 .field-hint { margin: 6px 0 0; color: var(--muted-foreground); font-size: 12.5px; }
@@ -328,7 +344,7 @@ html.dark tbody tr:hover td { background: rgba(44, 37, 31, 0.5); }
 .group-select { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12.5px; font-weight: 500; color: var(--muted-foreground); cursor: pointer; }
 .group-select input { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 .move-face-control { display: flex; gap: 6px; margin-top: 8px; }
-.move-face-select { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border-radius: 10px; font-size: 12.5px; }
+.move-face-select { flex: 1 1 auto; min-width: 0; padding: 6px 30px 6px 8px; background-position: right 8px center; background-size: 16px; border-radius: 10px; font-size: 12.5px; }
 
 .lightbox { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
 .lightbox-backdrop { position: absolute; inset: 0; background: rgba(8, 5, 3, 0.75); }
@@ -542,10 +558,7 @@ html.dark tbody tr:hover td { background: rgba(44, 37, 31, 0.5); }
 .nav-item .nav-icon svg { width: 16px; height: 16px; }
 
 html:not(.dark) .i-sun, html.dark .i-moon { display: none; }
-.nav-more > summary { list-style: none; font-weight: 600; }
-.nav-more > summary::-webkit-details-marker { display: none; }
-.nav-more > summary::after { content: "+"; margin-left: auto; font-size: 20px; line-height: 1; color: var(--muted-foreground); }
-.nav-more[open] > summary::after { content: "\2212"; }
+.nav-more > summary { font-weight: 600; }
 
 .nav-divider {
   height: 1px; background: var(--border); margin: 8px 20px;
@@ -672,6 +685,9 @@ input[type="color"] { width: 72px; height: 44px; padding: 4px; border: 1px solid
 .list-more { margin: 16px 0 0; }
 .place { margin-bottom: 18px; color: var(--muted-foreground); font-size: 14px; }
 .panel .place > summary { font-weight: 500; font-size: 14px; }
+.place > summary { flex-wrap: wrap; gap: 4px 8px; }
+.place > summary::after { width: 16px; height: 16px; margin-left: -2px; }
+.place[open] > summary { margin-bottom: 16px; }
 .place > summary span { color: var(--primary); font-weight: 600; text-decoration: underline; }
 .place label { color: var(--foreground); }
 
@@ -697,3 +713,21 @@ ul.panel.people { padding: 10px 24px; }
   .row-card:has(.badge) .link-card-body { flex-basis: 80%; }
   .row-card:has(.badge) .chev { margin-left: auto; }
 }
+
+/* ── Finding a church or an event ─────────────────────────────────────── */
+.tabs { display: flex; gap: 6px; margin-bottom: 20px; padding: 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--secondary); }
+.tabs a { flex: 1; padding: 10px 16px; border-radius: 999px; color: var(--muted-foreground); font-size: 15px; font-weight: 600; text-align: center; text-decoration: none; }
+.tabs a:hover { color: var(--foreground); }
+.tabs a.is-active { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px rgb(0 0 0 / 0.12); }
+.group-list { margin: 0; padding: 4px 22px; list-style: none; }
+.group-list > li + li { border-top: 1px solid var(--border); }
+.group-list a, .group-list summary { display: flex; align-items: center; gap: 12px; padding: 15px 0; font-size: 16px; font-weight: 600; text-decoration: none; }
+.group-list a:hover { color: var(--primary); }
+.group-list .count { margin-left: auto; color: var(--muted-foreground); font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.group-list summary::after { margin-left: 0; }
+.group-list .chev { color: var(--muted-foreground); }
+.group-list details ul { margin: 0 0 10px; padding: 0 0 0 14px; border-left: 2px solid var(--border); list-style: none; }
+.group-list details li a { padding: 10px 0; font-size: 15px; font-weight: 500; }
+.list-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; margin: 0 0 14px; }
+.list-head h2 { font-size: 22px; }
+.list-head a { color: var(--primary); font-size: 14px; font-weight: 600; }

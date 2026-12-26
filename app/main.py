@@ -166,6 +166,12 @@ def on_startup():
     drive_watcher.start()
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    """Browsers look here on pages that can't name an icon, such as errors."""
+    return FileResponse(os.path.join(BASE_DIR, "static", "favicon.ico"), headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/", response_class=HTMLResponse)
 def root(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
@@ -1239,17 +1245,36 @@ def _back_to_church(event: dict) -> str:
     return f"/church/{church['id']}" if church and church["status"] == "approved" else "/find"
 
 
-# How many churches and events the search page lists before anyone searches.
-_FIRST_CHURCHES, _FIRST_EVENTS, _MOST_LISTED = 12, 6, 100
+# How many events, or churches matching a search, are listed before "Show more".
+_LISTED_FIRST = 10
+
+
+def _by_region(found: list[dict]) -> list[tuple[str, int]]:
+    """Each region with churches in it and how many, for guests to pick from.
+    Empty if any church has no region, as it couldn't be reached that way."""
+    counts: dict[str, int] = {}
+    for church in found:
+        if not church["region"]:
+            return []
+        counts[church["region"]] = counts.get(church["region"], 0) + 1
+    return sorted(counts.items())
+
+
+def _by_town(found: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Churches under their towns. "spintex" and "Spintex" are one town."""
+    towns: dict[str, tuple[str, list[dict]]] = {}
+    for church in found:
+        towns.setdefault(church["town"].strip().lower(), (church["town"].strip(), []))[1].append(church)
+    return [towns[key] for key in sorted(towns)]
 
 
 @app.get("/find", response_class=HTMLResponse)
 def find_page(
-    request: Request, country: str | None = None, region: str | None = None, q: str = "",
+    request: Request, country: str | None = None, region: str | None = None, q: str = "", by: str = "",
     show_all: str = Query("", alias="all"),
 ):
-    """Where guests start: one search for churches and events. The last place
-    chosen is remembered on their device."""
+    """Where guests start: one search, with churches and events listed
+    separately. The last place chosen is remembered on their device."""
     remembered = request.session.get("place") or {}
     if country is None:
         country, region = remembered.get("country", churches.DEFAULT_COUNTRY), remembered.get("region", "")
@@ -1263,19 +1288,31 @@ def find_page(
     if my_church and my_church["status"] != "approved":
         my_church = None
     search = q[:100].strip()
+    by = asked_for = "event" if by == "event" else "church"
     found = churches.list_public(country, region, search)
     events = churches.search_events(country, region, search)
     elsewhere = bool(search) and not found and not events
     if elsewhere:
         found, events = churches.list_public(search=search), churches.search_events(search=search)
+    # A search that only matches the other kind goes straight to it.
+    if search and not (events if by == "event" else found) and (events or found):
+        by = "church" if by == "event" else "event"
     listed = guest_event_list(events)
-    everything = bool(search or show_all)
-    most_churches, most_events = (_MOST_LISTED, _MOST_LISTED) if everything else (_FIRST_CHURCHES, _FIRST_EVENTS)
-    shown = {event["url"] for event in listed}
+    # Without a search, churches are grouped by place instead of all listed.
+    browsing = by == "church" and not search
+    region_groups = _by_region(found) if browsing and not region else []
+    if len(region_groups) == 1:  # nothing to pick from, so go straight to its towns
+        region_groups = []
+    town_groups = _by_town(found) if browsing and not region_groups else []
+    rows = [] if browsing else listed if by == "event" else found
+    shown = rows if show_all else rows[:_LISTED_FIRST]
+    urls = {event["url"] for event in listed}
     return templates.TemplateResponse(
         "find_menu.html",
         {
             "request": request,
+            "by": by,
+            "asked_for": asked_for,
             "countries": churches.countries(),
             "country": country,
             "country_name": churches.country_name(country),
@@ -1283,14 +1320,17 @@ def find_page(
             "region": region,
             "search": search,
             "my_church": my_church,
-            "churches": found[:most_churches],
-            "events": listed[:most_events],
-            "more": max(0, len(found) - most_churches) + max(0, len(listed) - most_events),
-            "can_show_all": not everything,
+            "region_groups": region_groups,
+            "town_groups": town_groups,
+            "churches": shown if by == "church" else [],
+            "events": shown if by == "event" else [],
+            "church_total": len(found),
+            "event_total": len(listed),
+            "more": len(rows) - len(shown),
             "elsewhere": elsewhere,
             # Older services that don't belong to a church can't be searched for.
-            "unassigned": [] if search else [
-                e for e in guest_event_list(churches.public_events(None)) if e["url"] not in shown
+            "unassigned": [] if search or by == "church" else [
+                e for e in guest_event_list(churches.public_events(None)) if e["url"] not in urls
             ],
         },
     )

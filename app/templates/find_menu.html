@@ -14,17 +14,8 @@
       <p class="lede">Search for your church or event. If someone sent you a link or QR code, open that instead.</p>
     </div>
 
-    {% if my_church and not search %}
-    <a class="link-card row-card" href="/church/{{ my_church.id }}" style="margin-bottom:22px">
-      <span class="link-card-body">
-        <span class="row-date">Last time you chose</span>
-        <span class="row-title">{{ my_church.name }}</span>
-      </span>
-      <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-    </a>
-    {% endif %}
-
     <form method="get" action="/find" class="panel" id="find-form">
+      <input type="hidden" name="by" value="{{ asked_for }}">
       <div class="field">
         <label for="q">Church, event or town</label>
         <input type="search" id="q" name="q" value="{{ search }}" maxlength="100" placeholder="Part of the name is enough">
@@ -37,38 +28,59 @@
       <button type="submit" class="btn btn-block">Search</button>
     </form>
 
+    <nav class="tabs" aria-label="What to show">
+      <a href="/find?{{ {'by': 'church', 'q': search, 'country': country, 'region': region} | urlencode }}"{{ ' class="is-active" aria-current="page"' | safe if by == "church" }}>Churches{{ " (" ~ church_total ~ ")" if search }}</a>
+      <a href="/find?{{ {'by': 'event', 'q': search, 'country': country, 'region': region} | urlencode }}"{{ ' class="is-active" aria-current="page"' | safe if by == "event" }}>Events{{ " (" ~ event_total ~ ")" if search }}</a>
+    </nav>
+
+    {% if my_church and not search and by == "church" %}
+    <a class="link-card row-card" href="/church/{{ my_church.id }}" style="margin-bottom:22px">
+      <span class="link-card-body">
+        <span class="row-date">Last time you chose</span>
+        <span class="row-title">{{ my_church.name }}</span>
+      </span>
+      <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </a>
+    {% endif %}
+
     <div id="results">
     {% if elsewhere and (churches or events) %}<p class="hint">Nothing matched in the place you chose, but we found this somewhere else.</p>{% endif %}
-    {% if churches %}
-      <h2 class="list-title">Churches</h2>
-      <ul class="stack stack-sm">
-        {% for c in churches %}
+
+    {% if region_groups %}
+      <div class="list-head"><h2>Choose a region</h2></div>
+      <ul class="card group-list">
+        {% for name, count in region_groups %}
+        <li><a href="/find?{{ {'by': 'church', 'country': country, 'region': name} | urlencode }}">{{ name }}<span class="count">{{ count }} church{{ "" if count == 1 else "es" }}</span><svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a></li>
+        {% endfor %}
+      </ul>
+    {% elif town_groups %}
+      <div class="list-head"><h2>Churches in {{ region or country_name }}</h2>{% if region %}<a href="/find?{{ {'by': 'church', 'country': country, 'region': ''} | urlencode }}">All regions</a>{% endif %}</div>
+      <ul class="card group-list">
+        {% for town, there in town_groups %}
         <li>
-          <a class="link-card row-card" href="/church/{{ c.id }}">
-            <span class="link-card-body">
-              <span class="row-title">{{ c.name }}</span>
-              <span class="link-card-text">{{ c.town }}{{ ", " ~ c.region if c.region }}</span>
-            </span>
-            <svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-          </a>
+          <details{{ " open" if town_groups | length == 1 }}>
+            <summary>{{ town }}<span class="count">{{ there | length }} church{{ "" if there | length == 1 else "es" }}</span></summary>
+            <ul>{% for c in there %}<li><a href="/church/{{ c.id }}">{{ c.name }}</a></li>{% endfor %}</ul>
+          </details>
         </li>
         {% endfor %}
       </ul>
-    {% endif %}
-    {% if events %}
-      <h2 class="list-title">Events</h2>
+    {% elif churches %}
+      <ul class="card group-list">
+        {% for c in churches %}
+        <li><a href="/church/{{ c.id }}"><span>{{ c.name }}<span class="link-card-text">{{ c.town }}{{ ", " ~ c.region if c.region }}</span></span><span class="count"></span><svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a></li>
+        {% endfor %}
+      </ul>
+    {% elif events %}
       {% include "_event_list.html" %}
-    {% endif %}
-    {% if more %}
-      {% if can_show_all %}<p class="hint list-more"><a href="/find?{{ {'country': country, 'region': region, 'all': 1} | urlencode }}">Show all churches and events</a></p>
-      {% else %}<p class="hint list-more">{{ more }} more. Type part of the name to narrow it down.</p>{% endif %}
-    {% endif %}
-    {% if not churches and not events %}
+    {% elif not unassigned %}
       <div class="card empty-card">
-        <h2>Nothing found</h2>
+        <h2>{{ "Nothing found" if search and not church_total and not event_total else "No events found" if by == "event" else "No churches found" }}</h2>
         <p>{{ "Try a shorter name, or just one word of it." if search else "Nothing has been added here yet. Try another place." }} Some events are private and only open with a link or QR code, so ask your church for it.</p>
       </div>
     {% endif %}
+
+    {% if more %}<p class="hint list-more"><a href="/find?{{ {'by': by, 'q': search, 'country': country, 'region': region, 'all': 1} | urlencode }}">Show {{ more }} more</a></p>{% endif %}
     {% if unassigned %}
       <h2 class="list-title">Other photos</h2>
       {% set events = unassigned %}
